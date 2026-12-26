@@ -503,9 +503,13 @@ details.card > summary::-webkit-details-marker{display:none}
 .tiles.ans{border-bottom:1px solid var(--line-2);padding:4px 0 12px;margin-bottom:14px;min-height:56px}
 .tiles.ans:empty::before{content:"Tap the words in order…";color:var(--stone-dim);font-size:14px;align-self:center}
 .dw-ok{color:var(--olive)}.dw-no{color:var(--madder);text-decoration:underline wavy;text-underline-offset:4px}.dw-x{color:var(--stone-dim);text-decoration:line-through}
+.gex{margin-top:14px}.gex-s{font-family:var(--display);font-size:19px;line-height:1.4;margin:6px 0 4px}.gex-s b{color:var(--brass)}
+.gex-en{color:var(--stone-dim);font-style:italic;font-size:14px;margin:2px 0 6px}.gex-en summary{cursor:pointer;font-style:normal;font-size:13px}
+.gex-n{font-size:14px;margin:4px 0}
 .cex{margin:12px auto 0;max-width:420px;padding:10px 14px;border-top:1px dashed var(--line-2);text-align:center}
 .cex-hr{font-family:var(--display);font-size:18px;line-height:1.35}.cex-hr b{color:var(--brass)}
 .cex-en{color:var(--stone-dim);font-style:italic;font-size:14px;margin-top:3px}
+.gtag.tricky{color:var(--madder);border-color:var(--madder)}
 .gtag{display:inline-block;font-family:var(--mono);font-size:10.5px;font-weight:400;letter-spacing:.06em;padding:1px 6px;margin-left:7px;border:1px solid var(--line-2);border-radius:6px;color:var(--stone-dim);vertical-align:middle;line-height:1.4}
 .flash .front .gtag{font-size:13px;vertical-align:.35em}
 .conj{display:grid;grid-template-columns:auto auto;gap:3px 18px;font-size:13.5px;text-align:left;margin-top:6px}
@@ -677,7 +681,7 @@ html,body{max-width:100%;overflow-x:hidden}
    Standard Croatian only: ijekavian, Croatian lexicon.
    ============================================================ */
 
-const VERSION = "10.43";
+const VERSION = "10.44";
 
 /* ============================================================
    CONFIG — fill these in after creating your Supabase project.
@@ -4844,13 +4848,99 @@ async function ttsClipFetch(text, voice, only, strict){
   return keep(blob);                                     // even a stand-in voice replays instantly this visit
 }
 try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persist(); }catch(e){}   // ask the phone not to clear saved voice clips
+/* Streaming: for a sentence that's never been made, the server passes the voice on piece by piece
+   and it starts playing within a second or two, instead of waiting for the whole recording. */
+function ttsCtx(){
+  if(!TTS.ctx){
+    const C = window.AudioContext || window.webkitAudioContext;
+    if(C){ try{ TTS.ctx = new C(); }catch(e){} }
+    try{ if(navigator.audioSession) navigator.audioSession.type = "playback"; }catch(e){}   // iPhone: play even with the silent switch on
+  }
+  return TTS.ctx;
+}
+function ttsStopStream(){
+  (TTS.nodes || []).forEach(n => { try{ n.stop(); }catch(e){} });
+  TTS.nodes = [];
+  if(TTS.reader){ try{ TTS.reader.cancel(); }catch(e){} TTS.reader = null; }
+}
+async function ttsSaved(key){
+  if(TTS_MEM.has(key)) return true;
+  try{ const c = await caches.open("nauci-tts"); return !!(await c.match(key)); }catch(e){ return false; }
+}
+async function ttsStreamPlay(text, voice, my, onStart){
+  const ac = ttsCtx(); if(!ac) throw new Error("no audio context");
+  const r = await fetch("/api/tts", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ text, voice, stream: true }) });
+  ttsQuota(r);
+  if(!r.ok) throw new Error("TTS " + r.status);
+  const key = ttsKey(voice, text);
+  const keepBlob = async blob => {
+    TTS_MEM.set(key, blob); if(TTS_MEM.size > 60) TTS_MEM.delete(TTS_MEM.keys().next().value);
+    try{ const c = await caches.open("nauci-tts"); await c.put(key, new Response(blob, { headers:{ "Content-Type":"audio/wav" } })); }catch(e){}
+  };
+  const type = r.headers.get("content-type") || "";
+  if(!/audio\/pcm/.test(type)){                          // already made (or another voice's copy): a normal clip
+    const fallback = r.headers.get("X-Fallback-Voice");
+    const blob = await r.blob();
+    if(!blob.size || !/audio/.test(blob.type || type)) throw new Error("TTS not audio");
+    if(!fallback) keepBlob(blob);
+    return { blob };
+  }
+  const rate = +(r.headers.get("X-Rate") || 24000);
+  const reader = r.body.getReader(); TTS.reader = reader;
+  const all = []; let pending = new Uint8Array(0), started = false, at = 0, total = 0;
+  const play = force => {
+    const n = pending.length >> 1;
+    if(!n || (!started && !force && n < rate * 0.3) || (started && !force && n < rate * 0.15)) return;
+    const f = new Float32Array(n), dv = new DataView(pending.buffer, pending.byteOffset, n * 2);
+    for(let i = 0; i < n; i++) f[i] = dv.getInt16(i * 2, true) / 32768;
+    pending = pending.slice(n * 2);
+    const b = ac.createBuffer(1, n, rate); b.getChannelData(0).set(f);
+    const src = ac.createBufferSource(); src.buffer = b; src.connect(ac.destination);
+    if(!started){ started = true; at = ac.currentTime + 0.05; onStart(); }
+    if(at < ac.currentTime) at = ac.currentTime + 0.03;
+    src.start(at); at += b.duration; TTS.nodes.push(src);
+  };
+  for(;;){
+    const { done, value } = await reader.read();
+    if(my !== TTS.seq){ try{ reader.cancel(); }catch(e){} return { cut: true }; }
+    if(done) break;
+    all.push(value); total += value.length;
+    const p = new Uint8Array(pending.length + value.length); p.set(pending); p.set(value, pending.length); pending = p;
+    play(false);
+  }
+  play(true);
+  TTS.reader = null;
+  if(total < 2000) throw new Error("TTS empty");
+  // keep the whole thing, so the next play is instant (and slow mode can use it)
+  const pcm = new Uint8Array(total); let o = 0; for(const v of all){ pcm.set(v, o); o += v.length; }
+  keepBlob(new Blob([wavBytes(pcm, rate)], { type:"audio/wav" }));
+  return { streamed: true };
+}
+function wavBytes(pcm, rate){
+  const h = new DataView(new ArrayBuffer(44));
+  const str = (o, t) => { for(let i = 0; i < t.length; i++) h.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, "RIFF"); h.setUint32(4, 36 + pcm.length, true); str(8, "WAVE");
+  str(12, "fmt "); h.setUint32(16, 16, true); h.setUint16(20, 1, true); h.setUint16(22, 1, true);
+  h.setUint32(24, rate, true); h.setUint32(28, rate * 2, true); h.setUint16(32, 2, true); h.setUint16(34, 16, true);
+  str(36, "data"); h.setUint32(40, pcm.length, true);
+  const out = new Uint8Array(44 + pcm.length); out.set(new Uint8Array(h.buffer), 0); out.set(pcm, 44);
+  return out;
+}
 async function speakNatural(text, only, strict){
   const my = ++TTS.seq;
   try{ if(window.speechSynthesis) speechSynthesis.cancel(); }catch(e){}
   const a = ttsAudio(); try{ a.pause(); }catch(e){}
+  ttsStopStream();
   const t = setTimeout(() => { if(my === TTS.seq) ttsLoading(true); }, 700);
   try{
-    const blob = await ttsClip(text, null, only, strict);
+    let blob = null;
+    // not made yet, normal speed: stream it so it starts right away
+    if(!only && !strict && !(S.slowAudio || TTS.slowOnce) && TTS.ctx && !(await ttsSaved(ttsKey(ttsVoice(), text)))){
+      const res = await ttsStreamPlay(text, ttsVoice(), my, () => { clearTimeout(t); ttsLoading(false); });
+      if(!res.blob) return true;
+      blob = res.blob;
+    }
+    if(!blob) blob = await ttsClip(text, null, only, strict);
     if(my !== TTS.seq) return true;                       // you tapped something else meanwhile
     if(a.dataset.url) URL.revokeObjectURL(a.dataset.url);
     a.dataset.url = URL.createObjectURL(blob);
@@ -4859,6 +4949,9 @@ async function speakNatural(text, only, strict){
     try{ a.preservesPitch = true; }catch(e){}
     await a.play();
     return true;
+  }catch(e){
+    if(my !== TTS.seq) return true;                     // you tapped something else — no robot-voice replay of the old one
+    throw e;
   }finally{ clearTimeout(t); if(my === TTS.seq) ttsLoading(false); }
 }
 /* Get the first few 🔊 phrases on a page ready in the background, so tapping them plays at once. */
@@ -4884,6 +4977,8 @@ async function ttsPump(){
 }
 function speak(text, opts){
   text = String(text || "").trim(); if(!text) return;
+  try{ const ac = ttsCtx(); if(ac && ac.state === "suspended") ac.resume(); }catch(e){}   // must happen during the tap (iPhone)
+  ttsStopStream();
   TTS.last = text;
   TTS.slowOnce = !!(opts && opts.slow);
   if(S.naturalVoice !== false && navigator.onLine !== false){
@@ -4982,10 +5077,53 @@ function withForms(hr){
   if(parts.length === 1 || (parts.length === 2 && FORMS[base].split(" / ")[1] === parts[1].toLowerCase())) return FORMS[base];
   return s;
 }
+/* ---- Gender of every noun in the course. Shown as a small m / f / n tag in word lists,
+   and in red when the ending fools you (noć is feminine, kolega is masculine…). ---- */
+const NOUN_G_RAW = "abeceda f|slovo n|riječ f|glas m|izgovor m|gospodin m|gospođa f|ime n|prezime n|student m|studentica f|učenik m|učenica f|prijatelj m|prijateljica f|vrata n pl|otok m|planina f|rijeka f|čovjek m|noć f|stvar f|pitanje n|odgovor m|minuta f|dan m|tjedan m|mjesec m|godina f|riba f|salata f|voće n|povrće n|rajčica f|krumpir m|kolač m|sladoled m|račun m|jelovnik m|šećer m|sol f|novac m|ljudi m pl|čaša f|boca f|šalica f|fakultet m|kafić m|kolodvor m|aerodrom m|knjižnica f|muzej m|zahod m|majka f|kći f|muž m|taksi m|nož m|žlica f|vilica f|ruka f|ljubav f|vrijeme n|rame n|kolega m|novine f pl|hlače f pl|naočale f pl|traperice f pl|putovanje n|odmor m|ljeto n|zima f|proljeće n|jesen f|kiša f|torba f|novčanik m|kaput m|cipele f pl|cipela f|datum m|rođendan m|euro m|cent m|gotovina f|kartica f|četvrt f|trećina f|zarez m|problem m|jakna f|noga f|uho n|glava f|kosa f|lice n|srce n|tijelo n|prst m|leđa n pl|trbuh m|zub m|usta n pl|konobarica f|Hrvatica f|Amerikanka f|kavica f|psić m|plivanje n|vozač m|pjevač m|kuhar m|rječnik m|tata m|sudac m|stric m|ujak m|dijete n|djeca f pl|mati f|kost f|bol f|pamet f|smrt f|krv f|zob f|obitelj f|jutro n|more n|selo n|pivo n|vino n|mlijeko n|meso n|jaje n|tele n|pile n|ura f|cesta f|ulica f|kuća f|soba f|stan m|grad m|posao m|kruh m|sir m|čaj m|sok m|kava f|voda f";
+const NOUN_G = {};
+NOUN_G_RAW.split("|").forEach(x => { const [w, g, pl] = x.split(" "); NOUN_G[w.toLowerCase()] = { g, pl: !!pl }; });
+let NOUN_G_FW = false;                                     // the quiz nouns join in on first use (they're defined further down)
+function nounG(w){
+  if(!NOUN_G_FW){ NOUN_G_FW = true; FW.forEach(x => { if(x.g && !NOUN_G[x.b.toLowerCase()]) NOUN_G[x.b.toLowerCase()] = { g: x.g, pl: false }; }); }
+  return NOUN_G[w];
+}
+const G_NAME = { m:"masculine", f:"feminine", n:"neuter" };
+// does the ending give the wrong idea? (normal: m = consonant, f = -a, n = -o/-e)
+function genderTricky(w, x){
+  w = w.toLowerCase();
+  if(x.pl) return x.g === "m" ? !/i$/.test(w) : x.g === "f" ? !/e$/.test(w) : true;   // vrata, leđa look feminine
+  if(x.g === "f") return !/a$/.test(w);
+  if(x.g === "m") return /[aoeiu]$/.test(w);
+  return !/[oe]$/.test(w);
+}
+function nounGender(w){
+  w = String(w || "").trim().toLowerCase();
+  if(nounG(w)) return nounG(w);
+  const c = S.cards && Object.entries(S.cards).find(([k, v]) => v.pos === "noun" && v.g && splitCard(k)[0].split(" / ")[0].trim().toLowerCase() === w);
+  return c ? { g: c[1].g, pl: !!c[1].pl } : null;
+}
+function genderWhy(w, x){
+  if(!genderTricky(w, x)) return "";
+  if(x.pl) return `only plural, ${G_NAME[x.g]}`;
+  return x.g === "f" ? "feminine, even though it doesn't end in -a"
+       : x.g === "m" ? "masculine, even though it ends in a vowel"
+       : "neuter";
+}
+function gTagWord(hr){
+  const parts = String(hr).split(" / ").map(x => x.trim());
+  if(parts.some(p => /\s/.test(p))) return "";
+  const gs = parts.map(p => [p, nounGender(p)]);
+  if(gs.some(x => !x[1])) return "";
+  return gs.map(([p, x]) => {
+    const tricky = genderTricky(p, x);
+    const title = G_NAME[x.g] + (x.pl ? ", only plural" : "") + (tricky ? " — the ending doesn't give it away" : "");
+    return `<span class="gtag${tricky ? " tricky" : ""}" title="${title}">${x.g}${x.pl ? " · pl" : ""}</span>`;
+  }).join("");
+}
 function wordRow(hr,en,raw){
   if(!raw) hr = withForms(hr);
   const k = cardKey(hr,en), on = cardSet().has(k);
-  return `<div class="word">${spk(hr)}<span class="hr">${esc(hr)}</span><span class="en">${esc(en)}</span>
+  return `<div class="word">${spk(hr)}<span class="hr">${esc(hr)}${gTagWord(hr)}</span><span class="en">${esc(en)}</span>
     <button class="save" aria-pressed="${on}" title="Dodaj u kartice" data-card="${esc(k)}">${on?"★":"☆"}</button></div>`;
 }
 document.addEventListener("click", e=>{
@@ -6108,6 +6246,77 @@ function vUnit(id){
 }
 
 /* The old one-page view, kept for looking things up. It doesn't unlock anything. */
+/* ---- 🎲 Another example: a new sentence for this rule, made from words you know,
+   with the changed word in blue and a note saying why (and the word's gender). ---- */
+const GEX = { busy: false, show: {} };
+function gexList(uid, k){ S.gex = S.gex || {}; return S.gex[uid + ":" + k] || []; }
+function gexHTML(uid, k){
+  const list = gexList(uid, k);
+  if(!list.length) return `<p style="color:var(--stone-dim);font-size:14px;margin:4px 0 10px">Want to see this rule again? Tap the button for a fresh sentence made from words you know.</p>`;
+  const i = GEX.show[uid + ":" + k] != null ? GEX.show[uid + ":" + k] : list.length - 1, x = list[i];
+  const w = String(x.word || "");
+  const marked = esc(x.hr).replace(/[A-Za-zČčĆćŠšŽžĐđ]+/g, t => w && norm(t) === norm(w) ? `<b>${t}</b>` : t);
+  const kg = x.base ? nounGender(x.base) : null, gen = kg ? kg.g : x.gender;
+  const genTxt = gen && G_NAME[gen] ? ` <span class="gtag${kg && genderTricky(x.base, kg) ? " tricky" : ""}">${gen}</span> <span style="color:var(--stone-dim)">${G_NAME[gen]}${kg && kg.pl ? ", only plural" : ""}${kg && genderTricky(x.base, kg) ? " — the ending doesn't give it away" : ""}</span>` : "";
+  const nav = list.length > 1 ? `<span style="font-family:var(--mono);font-size:11.5px;color:var(--stone-dim)">
+      <button class="linkbtn" onclick="gexGo(${uid},${k},-1)" ${i ? "" : "disabled"}>‹</button> ${i + 1} / ${list.length}
+      <button class="linkbtn" onclick="gexGo(${uid},${k},1)" ${i < list.length - 1 ? "" : "disabled"}>›</button></span>` : "";
+  return `<div class="gex-s">${marked} ${spk(x.hr)}</div>
+    <details class="gex-en"><summary>Show the English</summary>${esc(x.en)}</details>
+    ${x.base && w && norm(x.base) !== norm(w) ? `<div class="gex-n"><b>${esc(x.base)}</b>${genTxt} → <b style="color:var(--brass)">${esc(w)}</b></div>` : x.base ? `<div class="gex-n"><b>${esc(x.base)}</b>${genTxt}</div>` : ""}
+    ${x.why ? `<div class="gex-n">${esc(x.why)}</div>` : ""}
+    <div style="margin:6px 0 10px">${nav}</div>`;
+}
+function gexGo(uid, k, d){
+  const key = uid + ":" + k, n = gexList(uid, k).length;
+  GEX.show[key] = Math.max(0, Math.min(n - 1, (GEX.show[key] != null ? GEX.show[key] : n - 1) + d));
+  const b = $("#gex-box"); if(b) b.innerHTML = gexHTML(uid, k);
+}
+function gexWords(){
+  // words from your flashcards first (the ones you're still learning), then course words you've reached
+  const mine = Object.entries(S.cards || {}).filter(([k, c]) => (c.box || 1) < 5 && !isPhraseCard(k, c))
+    .map(([k]) => splitCard(k)[0].split(" / ")[0].trim()).filter(w => !/\s/.test(w));
+  const course = [];
+  UNITS.forEach(u => { if(unitState(u) !== "locked") u.vocab.forEach(v => { const w = v[0].split(" / ")[0].trim(); if(!/\s/.test(w)) course.push(w); }); });
+  return [...new Set(shuffle(mine).slice(0, 30).concat(shuffle(course).slice(0, 30)))];
+}
+async function gexMore(uid, k){
+  if(GEX.busy) return;
+  const u = UNITS.find(x => x.id === uid), g = u && u.grammar[k]; if(!g) return;
+  const btn = $("#gex-btn"), box = $("#gex-box");
+  if(navigator.onLine === false){ if(box) box.insertAdjacentHTML("afterbegin", `<p class="gex-n">You're offline right now.</p>`); return; }
+  GEX.busy = true;
+  if(btn){ btn.disabled = true; btn.innerHTML = `<span class="spin"></span> Making one…`; }
+  const rule = (g.h + ": " + fillUnitRefs(g.b)).replace(/<br\s*\/?>/gi, "\n").replace(/<\/(tr|p|div|li)>/gi, "\n").replace(/<[^>]+>/g, " ").replace(/[ \t]+/g, " ").slice(0, 1500);
+  const list = gexList(uid, k);
+  const reached = UNITS.filter(x => unitState(x) !== "locked").map(x => x.title).join("; ");
+  try{
+    const txt = await ask(STYLE_RULES + "You write example sentences for a Croatian learner. Grammar must be perfect.",
+      [{ role:"user", content:`The learner is studying this rule:
+"""${rule}"""
+
+Write ONE new, natural, everyday Croatian sentence (4–10 words) that clearly shows this rule in use.
+Build it mainly from these words the learner knows: ${JSON.stringify(gexWords())}
+Only use grammar from units the learner has reached: ${reached}.
+${list.length ? "Don't repeat any of these: " + JSON.stringify(list.slice(-8).map(x => x.hr)) : ""}
+Pick the ONE word in the sentence whose form shows the rule best.
+Return ONLY JSON: {"hr":"<sentence>","en":"<English>","word":"<that word exactly as it appears in the sentence>","base":"<its dictionary form>","gender":"<m, f or n if base is a noun, or the gender of the noun it goes with; else empty>","why":"<one short plain-English sentence: what changed and why, naming the case or rule>"}` }], 600);
+    const j = parseJSON(txt);
+    if(!j || !j.hr || !j.en || /[čćšžđ]/i.test(String(j.en))) throw new Error("bad example");
+    const x = { hr: String(j.hr).replace(/\s+/g, " ").trim(), en: String(j.en).trim(), word: String(j.word || "").trim(),
+      base: String(j.base || "").trim(), gender: /^[mfn]$/.test(j.gender) ? j.gender : "", why: String(j.why || "").trim().slice(0, 220) };
+    if(x.word && !gameWords(x.hr).some(t => norm(t) === norm(x.word))) x.word = "";
+    const key = uid + ":" + k;
+    S.gex[key] = list.concat([x]).slice(-20);
+    GEX.show[key] = S.gex[key].length - 1;
+    save();
+    if(box) box.innerHTML = gexHTML(uid, k);
+  }catch(e){
+    if(box) box.insertAdjacentHTML("afterbegin", `<p class="gex-n" style="color:var(--madder)">Couldn't make one right now. Try again in a moment.</p>`);
+  }
+  GEX.busy = false;
+  const b2 = $("#gex-btn"); if(b2){ b2.disabled = false; b2.innerHTML = `🎲 ${dual("Give me another example","Još jedan primjer")}`; }
+}
 function phrasesHTML(uid, k, title){
   const list = ((PHR[uid] || [])[k] || []);
   if(!list.length) return "";
@@ -6231,6 +6440,8 @@ function vStep(arg){
   else SQ = { u:uid, k, q: shuffle((STEP_Q[uid] || [])[k] || []).map(shuffleOpts), i:0, again:new Set(), log:[] };
   shell(`unit ${unitNo(uid)} · step ${k + 1} of ${n}`, g.h, esc(u.title),
     `${top}<div class="card"><div style="font-size:15px">${fillUnitRefs(g.b)}</div></div>${phrasesHTML(uid, k)}
+    ${uid > 1 ? `<div class="card gex"><div class="kicker">more examples · još primjera</div><div id="gex-box">${gexHTML(uid, k)}</div>
+      <button class="btn ghost sm" id="gex-btn" onclick="gexMore(${uid},${k})">🎲 ${dual("Give me another example","Još jedan primjer")}</button></div>` : ""}
     <div class="card stepcheck" style="margin-top:14px">
       <div class="kicker">quick check · provjera</div>
       <div id="sq"></div>
@@ -8414,7 +8625,7 @@ For EACH of these words exactly as written, give how it is used in this text:
 ${JSON.stringify(words)}
 
 Each value must be one line in exactly this format:
-<dictionary form> — <English meaning> (<short grammatical note in English, e.g. genitive singular, 1st person present>)
+<dictionary form> — <English meaning> (<short grammatical note in English, for a noun start with its gender, e.g. feminine, genitive singular; for a verb e.g. 1st person present>)
 
 Return ONLY a JSON object mapping each word to its line. No markdown, no other text.`}], 4000);
   const j = parseJSON(txt);
@@ -8508,7 +8719,7 @@ async function gloss(ev, word){
     glossInFlight[key] = ask(STYLE_RULES + "You are a Croatian dictionary. Be terse.",
       [{role:"user", content:`The word "${word}" appears in this Croatian text: "${String(RD && RD.text && RD.text.indexOf(word) > -1 ? RD.text : (GLOSS_CTX || (RD && RD.text) || "")).slice(0, 400)}".
 Reply with ONLY this, one line, no JSON, no extra words:
-<dictionary form> — <English meaning> (<short grammatical note in English, e.g. genitive singular, 1st person present>)`}], 200)
+<dictionary form> — <English meaning> (<short grammatical note in English, for a noun start with its gender, e.g. feminine, genitive singular; for a verb e.g. 1st person present>)`}], 200)
       .then(txt => { const t = String(txt || "").trim(); if(!t) throw new Error("empty"); translationCache[key] = t; return t; })
       .finally(() => { delete glossInFlight[key]; });
   }
@@ -8536,6 +8747,12 @@ function parseGloss(line){
   const m = en.match(/\(([^)]*)\)\s*$/);
   if(m){ note = m[1]; en = en.slice(0, m.index).trim(); }
   if(en.indexOf("—") > -1) en = en.split("—")[0].trim();
+  // a noun we know: make sure the gender is there, and right
+  const kg = base && !/\s/.test(base) && nounG(base.toLowerCase());
+  if(kg){
+    note = note.replace(/\b(masculine|feminine|neuter)\b,?\s*/i, "").trim();
+    note = G_NAME[kg.g] + (kg.pl ? ", only plural" : "") + (note ? ", " + note : "");
+  }
   return base ? { base, en, note } : null;
 }
 const isInfinitive = w => /(ti|ći)(\s+se)?$/i.test(String(w || "").trim());
@@ -9427,6 +9644,10 @@ function mergeState(a, b){
     delete out.removed[k];
   });
 
+  out.gex = {};                                              // 🎲 examples from both devices
+  keys("gex").forEach(k => {
+    const m = new Map(); [...((b.gex || {})[k] || []), ...((a.gex || {})[k] || [])].forEach(e => e && e.hr && m.set(e.hr, e));
+    if(m.size) out.gex[k] = [...m.values()].slice(-20); });
   out.lb = {};
   ["medium","hard"].forEach(l => { const x = (a.lb || {})[l] || [], y = (b.lb || {})[l] || []; const m = new Map();
     [...y, ...x].forEach(it => { const o = m.get(it.hr); m.set(it.hr, o ? Object.assign({}, it, { n: Math.max(o.n || 0, it.n || 0) }) : it); });

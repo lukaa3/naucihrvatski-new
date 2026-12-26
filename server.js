@@ -517,7 +517,14 @@ async function handleTts(request, env, ctx){
   const limited = rateLimit(ip);
   if(limited) return json(429, { error: limited });
 
-  const made = await ttsMake(env, voice, text, models, waits);
+  // Streaming: the first words play while Google is still making the rest — one request,
+  // same allowance as before. The whole clip is still saved, so the next play is instant.
+  if(body.stream){
+    const st = await ttsStream(env, ctx, voice, text, models, waits, kvKey);
+    if(st) return st;
+    if(!models.some(m => !(waits[m] > Date.now()))){ const fb = await fallback(); if(fb) return fb; }
+  }
+  const made = await ttsMake(env, voice, text, models.filter(m => !(waits[m] > Date.now())), waits);
   if(made.wav){
     if(env.PUSH && ctx && ctx.waitUntil) ctx.waitUntil(env.PUSH.put(kvKey, made.wav).catch(e => console.warn("tts kv:", e && e.message)));
     if(made.waitChanged && env.PUSH && ctx && ctx.waitUntil) ctx.waitUntil(saveWaits(env, waits));
@@ -561,6 +568,68 @@ async function ttsMake(env, voice, text, models, waits){
     }catch(e){ last = String(e && e.message); }
   }
   return { last, waitChanged };
+}
+
+// Same as ttsMake, but passes the sound on piece by piece (raw 16-bit PCM) as Google makes it.
+async function ttsStream(env, ctx, voice, text, models, waits, kvKey){
+  const prompt = "Read this aloud in standard Croatian, in a warm, natural, clear voice at a relaxed pace, like a friendly Croatian teacher:\n" + text;
+  let waitChanged = false;
+  for(const model of models){
+    let r;
+    try{
+      r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`, {
+        method:"POST",
+        headers:{ "Content-Type":"application/json", "x-goog-api-key": env.GEMINI_API_KEY },
+        body: JSON.stringify({ contents:[{ parts:[{ text: prompt }] }],
+          generationConfig:{ responseModalities:["AUDIO"],
+            speechConfig:{ voiceConfig:{ prebuiltVoiceConfig:{ voiceName: voice } } } } })
+      });
+    }catch(e){ continue; }
+    if(!r.ok || !r.body){
+      const t = await r.text().catch(() => "");
+      console.warn("tts stream", model, r.status, t.slice(0, 200));
+      const w = waitFromError(r.status, t, Date.now());
+      if(w){ waits[model] = w; waitChanged = true; }
+      continue;
+    }
+    if(waitChanged && env.PUSH && ctx && ctx.waitUntil) ctx.waitUntil(saveWaits(env, waits));
+    const { readable, writable } = new TransformStream();
+    const out = writable.getWriter();
+    let rate = 24000;
+    const pump = (async () => {
+      const reader = r.body.getReader(), dec = new TextDecoder();
+      const parts = []; let buf = "", total = 0;
+      const take = line => {
+        if(!line.startsWith("data:")) return;
+        let j; try{ j = JSON.parse(line.slice(5)); }catch(e){ return; }
+        for(const p of ((((j.candidates || [])[0] || {}).content || {}).parts || [])){
+          if(!p.inlineData || !p.inlineData.data) continue;
+          const m = /rate=(\d+)/.exec(p.inlineData.mimeType || ""); if(m) rate = +m[1];
+          const bin = atob(p.inlineData.data), pcm = new Uint8Array(bin.length);
+          for(let i = 0; i < bin.length; i++) pcm[i] = bin.charCodeAt(i);
+          parts.push(pcm); total += pcm.length;
+          out.write(pcm).catch(() => {});
+        }
+      };
+      try{
+        for(;;){
+          const { done, value } = await reader.read();
+          if(done) break;
+          buf += dec.decode(value, { stream: true });
+          let i; while((i = buf.indexOf("\n")) >= 0){ take(buf.slice(0, i).trim()); buf = buf.slice(i + 1); }
+        }
+        take(buf.trim());
+      }catch(e){ console.warn("tts stream read", e && e.message); }
+      try{ await out.close(); }catch(e){}
+      if(total > 2000 && env.PUSH){                      // keep the whole clip, so it's made only once
+        const pcm = new Uint8Array(total); let o = 0; for(const p of parts){ pcm.set(p, o); o += p.length; }
+        await env.PUSH.put(kvKey, wavFromPcm(pcm, rate)).catch(e => console.warn("tts kv:", e && e.message));
+      }
+    })();
+    if(ctx && ctx.waitUntil) ctx.waitUntil(pump);
+    return new Response(readable, { headers:{ "Content-Type":"audio/pcm", "X-Rate":"24000", "X-Model-Used": model, "Cache-Control":"no-store" } });
+  }
+  return null;
 }
 
 /* Sentences waiting for audio (Listen & write gets its next rounds ready this way).
