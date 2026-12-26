@@ -194,7 +194,10 @@ async function handlePost(request, env, ctx){
     const p = { contents, generationConfig: { ...baseConfig } };
     // Only send thinkingConfig to models known to accept it. Once a model
     // rejects it we remember, so we never pay the retry round-trip twice.
-    if(!NO_THINKING.has(model)) p.generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    // Gemini 3 models think at "medium" by default, which makes every reply slow —
+    // "minimal" is their "don't think" setting. Older models use a budget of 0 instead.
+    if(!NO_THINKING.has(model)) p.generationConfig.thinkingConfig = /^gemini-3/.test(model) ? { thinkingLevel: "minimal" } : { thinkingBudget: 0 };
+    if(/^gemini-3/.test(model)) delete p.generationConfig.temperature;   // Google advises leaving it at the default for Gemini 3
     if(system && system.trim()) p.system_instruction = { parts: [{ text: system.trim() }] };
     return p;
   };
