@@ -11,7 +11,13 @@
 
 // Current models only (Google's model list, Oct 2026). The Flash-Lite ones are
 // cheaper and have their own separate free-tier limits, so they make good backups.
-const MODEL_CHAIN  = ["gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
+const MODEL_CHAIN  = ["gemini-3.6-flash", "gemini-3.8-flash", "gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite"];
+// Backups when every free Gemini model is used up for the day:
+// Groq (free account, very fast — needs the GROQ_API_KEY secret) and
+// Cloudflare's own AI (free daily allowance, needs the "ai" binding in wrangler.jsonc).
+const GROQ_CHAIN   = ["llama-3.3-70b-versatile", "openai/gpt-oss-120b", "qwen/qwen3-32b"];
+const CF_CHAIN     = ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/google/gemma-3-12b-it"];
+const CALL_TIMEOUT = 25000;                 // a model that hangs is skipped, not waited on
 
 // When a model runs out of free-tier quota it stays exhausted for hours.
 // Remember which one is working so every later request doesn't waste a
@@ -130,10 +136,11 @@ async function handleGet(request, env){
   return json(405, { error: "Method not allowed" });
 }
 
-async function handlePost(request, env){
+async function handlePost(request, env, ctx){
+  const bg = p => { if(p && ctx && ctx.waitUntil) ctx.waitUntil(p); };
 
   if(!originOk(request, env)) return json(403, { error: "Forbidden" });
-  if(!env.GEMINI_API_KEY)     return json(500, { error: "Server is not configured yet." });
+  if(!env.GEMINI_API_KEY && !env.GROQ_API_KEY && !env.AI) return json(500, { error: "Server is not configured yet." });
 
   const ip = request.headers.get("cf-connecting-ip") || "unknown";
   const limited = rateLimit(ip);
@@ -240,110 +247,164 @@ async function handlePost(request, env){
     });
   }
 
-  try{
-    if(WORKING_MODEL && Date.now() - WORKING_SINCE > RECHECK_MS) WORKING_MODEL = null;
+  // Same question asked before (like the meaning of today's word)? Answer from storage.
+  const cacheKey = typeof body.cache === "string" && /^[\w:.\- čćšžđČĆŠŽĐ']{3,120}$/.test(body.cache) ? "ai:" + body.cache : null;
+  const reply = (text, model) => wantStream
+    ? new Response(text, { status: 200, headers: { "Content-Type":"text/plain; charset=utf-8", "Cache-Control":"no-store", "X-Model-Used": model } })
+    : json(200, { text, model });
+  if(cacheKey && env.PUSH){
+    const hit = await env.PUSH.get(cacheKey).catch(() => null);
+    if(hit) return reply(hit, "cache");
+  }
+  const remember = text => { if(cacheKey && env.PUSH && text) return env.PUSH.put(cacheKey, text, { expirationTtl: 90 * 86400 }).catch(() => {}); };
 
-    const tried = [];
-    const preferred = (body.model && ALLOWED.has(body.model)) ? body.model : (WORKING_MODEL || asked);
-    const candidates = [preferred, ...MODEL_CHAIN]
-      .filter(m => m && !tried.includes(m) && (tried.push(m), true));
+  const waits = await chatWaits(env);
+  const now = Date.now();
+  let changed = false;
+  const park = (route, status, detail, retryAfter) => {
+    const until = chatWaitUntil(status, detail, retryAfter, Date.now());
+    if(until){ waits[route] = until; changed = true; }
+  };
+  const saveLater = () => { if(changed && env.PUSH) return env.PUSH.put("chat:wait", JSON.stringify(cleanWaits(waits)), { expirationTtl: 2 * 86400 }).catch(() => {}); };
 
-    let res = null, used = null;
-    // If every model fails, report the most useful reason: "out of quota" or
-    // "overloaded" says more than "model not found" from a backup.
-    let best = null;
-    const rank = s => s === 429 ? 4 : (s === 503 || s === 500 || s === 502) ? 3 : s === 404 ? 1 : 2;
+  // Every route that might answer, best Croatian first, skipping ones known to be used up.
+  const routes = [];
+  if(env.GEMINI_API_KEY){
+    const first = (body.model && ALLOWED.has(body.model)) ? body.model : (WORKING_MODEL || asked);
+    [first, ...MODEL_CHAIN].forEach(m => { if(!routes.some(r => r.id === "g:" + m)) routes.push({ kind:"gemini", m, id:"g:" + m }); });
+  }
+  if(env.GROQ_API_KEY) GROQ_CHAIN.forEach(m => routes.push({ kind:"groq", m, id:"q:" + m }));
+  if(env.AI) CF_CHAIN.forEach(m => routes.push({ kind:"cf", m, id:"c:" + m }));
+  let live = routes.filter(r => !(waits[r.id] > now));
+  if(!live.length) live = routes.slice(-1);        // everything parked: still try the last one rather than give up
 
-    for(const m of candidates){
-      let payload = payloadFor(m);
+  let best = null;
+  const rank = s => s === 429 ? 4 : (s === 503 || s === 500 || s === 502) ? 3 : s === 404 ? 1 : 2;
+  const note = (r, status, detail) => { if(!best || rank(status) > rank(best.status)) best = { status, detail, model: r.m }; };
 
-      // Exact body sent to Gemini — this is what to read when a 400 appears.
-      console.log("GEMINI PAYLOAD " + m + " " + JSON.stringify(payload));
-
-      res = await send(m, payload, wantStream);
-
-      if(res.status === 400 && payload.generationConfig.thinkingConfig){
-        let why = "";
-        try { const j = await res.clone().json(); why = (j.error && j.error.message) || ""; } catch(e){}
-        console.warn(`400 from ${m} with thinkingConfig — retrying without. ${why}`);
-        NO_THINKING.add(m);                        // never send it to this model again
-        payload = payloadFor(m);
-        console.log("GEMINI PAYLOAD (retry) " + m + " " + JSON.stringify(payload));
-        res = await send(m, payload, wantStream);
-      } else if(res.status === 400){
-        let why = "";
-        try { const j = await res.clone().json(); why = (j.error && j.error.message) || ""; } catch(e){}
-        console.error(`400 from ${m}: ${why}`);
+  for(const r of live){
+    try{
+      if(r.kind !== "gemini"){
+        const out = await askOther(env, r, system, contents, maxOut, baseConfig.temperature);
+        if(out.text){
+          if(out.text && cacheKey) bg(remember(out.text));
+          bg(saveLater());
+          return reply(out.text, r.m);
+        }
+        park(r.id, out.status, out.detail, out.retryAfter); note(r, out.status || 502, out.detail || "");
+        continue;
       }
-      // retired, out of quota, or overloaded — all worth trying the next model
+
+      const m = r.m;
+      let payload = payloadFor(m);
+      let res = await withTimeout(send(m, payload, wantStream && !cacheKey));
+      if(res.status === 400 && payload.generationConfig.thinkingConfig){
+        NO_THINKING.add(m);
+        payload = payloadFor(m);
+        res = await withTimeout(send(m, payload, wantStream && !cacheKey));
+      }
       if(!res.ok){
         let detail = "";
         try { const j = await res.clone().json(); detail = (j.error && j.error.message) || ""; } catch(e){}
         console.warn(`${m} failed: ${res.status} ${detail}`);
-        if(!best || rank(res.status) > rank(best.status)) best = { status: res.status, detail, model: m };
-      }
-      if([404, 429, 500, 502, 503].includes(res.status) && m !== candidates[candidates.length - 1]){
-        console.warn(`Model ${m} unavailable (${res.status}) — falling back.`);
+        note(r, res.status, detail);
+        park(r.id, res.status, detail, res.headers.get("retry-after"));
         if(WORKING_MODEL === m) WORKING_MODEL = null;
         continue;
       }
-      used = m; break;
-    }
+      if(m !== WORKING_MODEL){ WORKING_MODEL = m; WORKING_SINCE = Date.now(); }
 
-    if(res && res.ok && used && used !== WORKING_MODEL){
-      WORKING_MODEL = used; WORKING_SINCE = Date.now();
-    }
-
-    if(!res.ok){
-      const b = best || { status: res.status, detail: "" };
-      console.error("All models failed. Most useful error:", b.model, b.status, b.detail);
-      return json(b.status === 429 ? 429 : 502, { error: classify(b.status, b.detail) });
-    }
-
-    // Status is good, so it's safe to hand the stream straight to the browser.
-    if(wantStream){
-      return new Response(toPlainStream(res), {
-        status: 200,
-        headers: {
-          "Content-Type": "text/plain; charset=utf-8",
-          "Cache-Control": "no-store",
-          "X-Model-Used": used || "",
-          "X-Accel-Buffering": "no"
-        }
-      });
-    }
-
-    let data = await res.json();
-    let cand = (data.candidates || [])[0];
-    let text = (((cand || {}).content || {}).parts || []).map(p => p.text || "").join("").trim();
-
-    // Newer models spend part of the token budget thinking before they write.
-    // If the reply ran out of room — empty, or stopped halfway — retry once
-    // with the full budget rather than handing back a broken answer.
-    if(cand && cand.finishReason === "MAX_TOKENS" && maxOut < MAX_OUTPUT){
-      console.warn(`Reply from ${used} hit MAX_TOKENS at ${maxOut} — retrying with ${MAX_OUTPUT}.`);
-      const bigger = payloadFor(used);
-      bigger.generationConfig.maxOutputTokens = MAX_OUTPUT;
-      const r2 = await send(used, bigger, false);
-      if(r2.ok){
-        data = await r2.json();
-        cand = (data.candidates || [])[0];
-        text = (((cand || {}).content || {}).parts || []).map(p => p.text || "").join("").trim();
+      if(wantStream && !cacheKey){
+        bg(saveLater());
+        return new Response(toPlainStream(res), {
+          status: 200,
+          headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Model-Used": m, "X-Accel-Buffering": "no" }
+        });
       }
-    }
 
-    if(!text || (cand && cand.finishReason === "MAX_TOKENS")){
-      const r = cand && cand.finishReason;
-      return json(502, { error: r === "MAX_TOKENS" ? "CUTOFF: the reply was too long and got cut off."
-                              : r === "SAFETY"     ? "SAFETY: the reply was blocked by a safety filter."
-                              : "EMPTY: Gemini sent back an empty reply." });
+      let data = await res.json();
+      let cand = (data.candidates || [])[0];
+      let text = (((cand || {}).content || {}).parts || []).map(p => p.text || "").join("").trim();
+      if(cand && cand.finishReason === "MAX_TOKENS" && maxOut < MAX_OUTPUT){
+        const bigger = payloadFor(m);
+        bigger.generationConfig.maxOutputTokens = MAX_OUTPUT;
+        const r2 = await withTimeout(send(m, bigger, false));
+        if(r2.ok){
+          data = await r2.json();
+          cand = (data.candidates || [])[0];
+          text = (((cand || {}).content || {}).parts || []).map(p => p.text || "").join("").trim();
+        }
+      }
+      if(!text || (cand && cand.finishReason === "MAX_TOKENS")){
+        note(r, 502, cand && cand.finishReason === "SAFETY" ? "SAFETY" : "EMPTY");
+        continue;                                   // an empty or cut-off reply: let the next model try
+      }
+      bg(remember(text));
+      bg(saveLater());
+      return reply(text, m);
+    }catch(err){
+      console.warn(`${r.id} error:`, err && err.message);
+      park(r.id, err && err.name === "TimeoutError" ? 503 : 502, String(err && err.message), null);
+      note(r, 503, "timeout");
     }
-    return json(200, { text, model: used });
-
-  }catch(err){
-    console.error("Proxy failure:", err && err.message);
-    return json(502, { error: "Could not reach Gemini." });
   }
+  bg(saveLater());
+  const b = best || { status: 502, detail: "" };
+  console.error("All models failed. Most useful error:", b.model, b.status, b.detail);
+  return json(b.status === 429 ? 429 : 502, { error: classify(b.status, b.detail) });
+}
+
+/* ---- helpers for the AI routes ---- */
+function withTimeout(p, ms = CALL_TIMEOUT){
+  return Promise.race([p, new Promise((_, no) => setTimeout(() => { const e = new Error("timed out"); e.name = "TimeoutError"; no(e); }, ms))]);
+}
+const CHAT_WAIT = {};
+async function chatWaits(env){
+  if(env.PUSH && (!CHAT_WAIT._t || Date.now() - CHAT_WAIT._t > 60000)){
+    try{ Object.assign(CHAT_WAIT, JSON.parse(await env.PUSH.get("chat:wait") || "{}")); }catch(e){}
+    CHAT_WAIT._t = Date.now();
+  }
+  return CHAT_WAIT;
+}
+function cleanWaits(w){ const o = {}; Object.keys(w).forEach(k => { if(k !== "_t" && w[k] > Date.now()) o[k] = w[k]; }); return o; }
+// how long to leave a model alone after it says no
+function chatWaitUntil(status, detail, retryAfter, now){
+  const d = String(detail || "");
+  if(status === 404 || (status === 400 && /not found|not supported|does not exist|decommissioned|model/i.test(d))) return now + 86400000;
+  if(status === 401 || status === 403) return now + 3600000;
+  if(status === 429 || /RESOURCE_EXHAUSTED|quota|rate limit/i.test(d)){
+    if(/PerDay|per day|daily|tokens per day|TPD|RPD/i.test(d)) return nextPacificMidnight(now);
+    const ra = Number(retryAfter);
+    const m = /"retryDelay"\s*:\s*"(\d+)/.exec(d) || /try again in (\d+(?:\.\d+)?)s/i.exec(d);
+    return now + Math.min(3600, ra || (m ? Math.ceil(+m[1]) + 1 : 60)) * 1000;
+  }
+  if(status >= 500) return now + 60000;
+  return 0;
+}
+// Groq and Cloudflare's AI both take OpenAI-style messages
+async function askOther(env, r, system, contents, maxOut, temperature){
+  const messages = [];
+  if(system && system.trim()) messages.push({ role: "system", content: system.trim() });
+  contents.forEach(c => messages.push({ role: c.role === "model" ? "assistant" : "user", content: c.parts[0].text }));
+  if(r.kind === "groq"){
+    const res = await withTimeout(fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + env.GROQ_API_KEY },
+      body: JSON.stringify({ model: r.m, messages, temperature, max_completion_tokens: Math.min(maxOut, 8000) })
+    }));
+    if(!res.ok){
+      let detail = ""; try{ const j = await res.json(); detail = (j.error && (j.error.message || j.error.code)) || ""; }catch(e){}
+      console.warn(`groq ${r.m} failed: ${res.status} ${detail}`);
+      return { status: res.status, detail, retryAfter: res.headers.get("retry-after") };
+    }
+    const j = await res.json();
+    const text = String((((j.choices || [])[0] || {}).message || {}).content || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
+    return text ? { text } : { status: 502, detail: "EMPTY" };
+  }
+  // Cloudflare Workers AI
+  const out = await withTimeout(env.AI.run(r.m, { messages, max_tokens: Math.min(maxOut, 4096), temperature }));
+  const text = String((out && (out.response || (out.result && out.result.response))) || "").trim();
+  return text ? { text } : { status: 502, detail: "EMPTY" };
 }
 
 /* ============================================================
@@ -770,7 +831,7 @@ export default {
     }
 
     if(url.pathname === "/api/chat"){
-      if(request.method === "POST")    return handlePost(request, env);
+      if(request.method === "POST")    return handlePost(request, env, ctx);
       if(request.method === "GET")     return handleGet(request, env);
       if(request.method === "OPTIONS") return new Response(null, { status: 204 });
       return json(405, { error: "Method not allowed" });

@@ -3,6 +3,8 @@
   "compatibility_date": "2026-08-31",
   "main": "server.js",
   "observability": { "enabled": true },
+  // Cloudflare's own AI — a free backup when the Gemini key's daily allowance runs out
+  "ai": { "binding": "AI" },
   "assets": {
     "directory": ".",
     "binding": "ASSETS"
