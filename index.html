@@ -503,6 +503,9 @@ details.card > summary::-webkit-details-marker{display:none}
 .tiles.ans{border-bottom:1px solid var(--line-2);padding:4px 0 12px;margin-bottom:14px;min-height:56px}
 .tiles.ans:empty::before{content:"Tap the words in order…";color:var(--stone-dim);font-size:14px;align-self:center}
 .dw-ok{color:var(--olive)}.dw-no{color:var(--madder);text-decoration:underline wavy;text-underline-offset:4px}.dw-x{color:var(--stone-dim);text-decoration:line-through}
+.cex{margin:12px auto 0;max-width:420px;padding:10px 14px;border-top:1px dashed var(--line-2);text-align:center}
+.cex-hr{font-family:var(--display);font-size:18px;line-height:1.35}.cex-hr b{color:var(--brass)}
+.cex-en{color:var(--stone-dim);font-style:italic;font-size:14px;margin-top:3px}
 .gtag{display:inline-block;font-family:var(--mono);font-size:10.5px;font-weight:400;letter-spacing:.06em;padding:1px 6px;margin-left:7px;border:1px solid var(--line-2);border-radius:6px;color:var(--stone-dim);vertical-align:middle;line-height:1.4}
 .flash .front .gtag{font-size:13px;vertical-align:.35em}
 .conj{display:grid;grid-template-columns:auto auto;gap:3px 18px;font-size:13.5px;text-align:left;margin-top:6px}
@@ -674,7 +677,7 @@ html,body{max-width:100%;overflow-x:hidden}
    Standard Croatian only: ijekavian, Croatian lexicon.
    ============================================================ */
 
-const VERSION = "10.42";
+const VERSION = "10.43";
 
 /* ============================================================
    CONFIG — fill these in after creating your Supabase project.
@@ -8916,6 +8919,7 @@ function startCards(mode){
   }
   if(!q.length) return vCards();
   FC = { q, i:0, dir: CARD_DIR, right:0, flipped:false, mode: mode || "learn", graduated:[], before: cardGroups().learning.length };
+  cardExamplesFor(q);                                    // get example sentences ready while you look at the first card
   paintCard();
 }
 function paintCard(){
@@ -8946,6 +8950,7 @@ function paintCard(){
       <div class="front">${esc(front)}${FC.dir === "hr" ? gTag(c) : ""}</div>
       ${FC.dir === "hr" ? spk(p[0]) : ""}
       <div class="back" id="bk">${FC.flipped ? esc(back) + (FC.dir === "en" ? gTag(c) + " " + spk(p[0]) : "") : '<span style="opacity:.4">· · ·</span>'}</div>
+      ${FC.flipped ? cardExampleHTML(k) : ""}
       ${FC.flipped && (c.pos === "verb" || verbPair(p[0])) ? conjHTML(c.pres) + pairHTML(p[0], c) : ""}
       ${box < 5 ? `<span class="boxdots" style="margin-top:6px">${[1,2,3,4].map(i => `<i class="${i < box ? "on" : ""}"></i>`).join("")}</span>` : ""}
     </div>
@@ -8958,6 +8963,83 @@ function paintCard(){
       ${box < 5 && FC.mode !== "review" ? `<button class="linkbtn" onclick='swapCard(${JSON.stringify(k).replace(/'/g,"&#39;")})'>⇄ Swap out</button>` : ""}
       <button class="linkbtn" onclick='editCard(${JSON.stringify(k).replace(/'/g,"&#39;")})'>✎ Edit</button>
     </div>`);
+}
+/* ============================================================
+   EXAMPLE SENTENCES on the back of a flashcard — a word sticks
+   better in a sentence. First a sentence from the course (so only
+   grammar you've met); otherwise the AI writes one, once, and it's kept.
+   ============================================================ */
+const isPhraseCard = (k, c) => (c && c.pos === "phrase") || splitCard(k)[0].split(" / ")[0].trim().split(/\s+/).length >= 3;
+// every spelling of the word we know: kava → kavu, kave, kavom…; voljeti → volim, voliš…
+function cardForms(hr){
+  const forms = new Set(hr.split(" / ").map(x => norm(x.trim())).filter(Boolean));
+  const base = hr.split(" / ")[0].trim();
+  const w = FW.find(x => x.b === base);
+  if(w) [w.A, w.G, w.L, w.I, w.V, ...(w.p || [])].forEach(f => f && forms.add(norm(f)));
+  const v = VERBS.find(x => x.i === base);
+  if(v) [...(v.p || []), v.pm, v.pf].forEach(f => f && forms.add(norm(f)));
+  const a = FA.find(x => x.m === base);
+  if(a){ const st = a.st, o = a.soft ? "e" : "o"; ["a", o, "u", o + "g", o + "m", "oj", "e", "i", "im", "ih", "om"].forEach(e => forms.add(norm(st + e))); }
+  return forms;
+}
+let COURSE_SENT = null;
+function courseSentences(){
+  if(COURSE_SENT) return COURSE_SENT;
+  COURSE_SENT = [];
+  UNITS.forEach(u => (u.phrases || []).forEach(([hr, en]) => COURSE_SENT.push({ hr, en, u: u.id })));
+  SKILLS.forEach(sk => (sk.dialogue || []).forEach(d => COURSE_SENT.push({ hr: d[1], en: d[2], u: 0 })));
+  COURSE_SENT = COURSE_SENT.filter(x => { const n = gameWords(x.hr).length; return n >= 3 && n <= 11 && !/[\/()]/.test(x.hr); });
+  return COURSE_SENT;
+}
+function courseExample(k){
+  const v = VERBS.find(x => x.i === splitCard(k)[0].split(" / ")[0].trim());
+  if(v && v.ex) return { hr: v.ex[0], en: v.ex[1] };     // verbs already have a hand-written example
+  const forms = cardForms(splitCard(k)[0]);
+  const hits = courseSentences().filter(x => gameWords(x.hr).some(t => forms.has(norm(t))));
+  if(!hits.length) return null;
+  const open = hits.filter(x => !x.u || unitState(UNITS.find(u => u.id === x.u) || {}) !== "locked");
+  const pool = (open.length ? open : hits).sort((a, b) => gameWords(a.hr).length - gameWords(b.hr).length);
+  return { hr: pool[0].hr, en: pool[0].en };
+}
+const EX_BUSY = new Set();
+async function cardExamplesFor(keys){
+  const need = keys.filter(k => { const c = S.cards[k]; return c && !c.ex && !isPhraseCard(k, c) && !EX_BUSY.has(k); });
+  // course sentences first — instant and free
+  const ask4 = [];
+  need.forEach(k => { const ex = courseExample(k); if(ex) S.cards[k].ex = ex; else ask4.push(k); });
+  if(need.length) save();
+  if(!ask4.length || navigator.onLine === false) return;
+  const batch = ask4.slice(0, 12);
+  batch.forEach(k => EX_BUSY.add(k));
+  const units = UNITS.filter(u => unitState(u) !== "locked").map(u => u.title).join("; ");
+  try{
+    const txt = await ask(STYLE_RULES + "You write example sentences for a Croatian learner's flashcards.",
+      [{ role:"user", content:`For each Croatian word below, write ONE short, natural everyday sentence (4–9 words) that uses it, and its English translation.
+Use only common words and grammar from these units the learner has reached: ${units}. Standard Croatian, spelled perfectly with č ć š ž đ.
+Words (dictionary form — meaning): ${JSON.stringify(batch.map(k => splitCard(k).join(" — ")))}
+Return ONLY a JSON array, one object per word, same order: [{"w":"<the word as given>","hr":"…","en":"…"}]` }], 1500);
+    const j = parseJSON(txt);
+    (Array.isArray(j) ? j : []).forEach((x, i) => {
+      const k = batch[i], c = S.cards[k];
+      if(!c || !x || !x.hr || !x.en || /[čćšžđ]/i.test(String(x.en))) return;
+      const hr = String(x.hr).replace(/\s+/g, " ").trim(), n = gameWords(hr).length;
+      if(n >= 3 && n <= 14) c.ex = { hr, en: String(x.en).trim() };
+    });
+    save();
+  }catch(e){}
+  batch.forEach(k => EX_BUSY.delete(k));
+  if(CUR === "kartice" && FC && FC.flipped && batch.includes(FC.q[FC.i])) paintCard();
+}
+function cardExampleHTML(k){
+  const c = S.cards[k]; if(!c || isPhraseCard(k, c)) return "";
+  if(!c.ex){
+    if(!EX_BUSY.has(k)) cardExamplesFor([k]);
+    return EX_BUSY.has(k) ? `<div class="cex"><span class="spin"></span> <span style="color:var(--stone-dim);font-size:13px">finding an example…</span></div>` : "";
+  }
+  const forms = cardForms(splitCard(k)[0]);
+  const stem = norm(splitCard(k)[0].split(" / ")[0]).slice(0, Math.max(3, norm(splitCard(k)[0].split(" / ")[0]).length - 2));
+  const marked = esc(c.ex.hr).replace(/[A-Za-zČčĆćŠšŽžĐđ]+/g, t => forms.has(norm(t)) || (stem.length >= 3 && norm(t).startsWith(stem)) ? `<b>${t}</b>` : t);
+  return `<div class="cex"><div class="cex-hr">${marked} ${spk(c.ex.hr)}</div><div class="cex-en">${esc(c.ex.en)}</div></div>`;
 }
 function gradeCard(ok){
   const k = FC.q[FC.i], c = S.cards[k];
@@ -9222,6 +9304,7 @@ function applyInfo(k, info){
   const meta = infoMeta(info);
   ["g", "pl", "pres", "aspect", "pair"].forEach(f => delete c[f]);
   Object.assign(c, meta);
+  if(info.base && info.base !== hr) delete c.ex;          // the word changed, so its example must too
   const nk = cardKey(nhr, nen);
   if(nk === k || !nen) return k;
   if(S.cards[nk]){                                   // you already had the basic form: keep one card, with the better progress
