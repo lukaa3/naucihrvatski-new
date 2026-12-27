@@ -889,6 +889,105 @@ async function runSchedule(env, t){
 
 
 /* ============================================================
+   Say it out loud — /api/speak
+   Two separate listeners get the same recording:
+   1. a speech recogniser (Whisper) that is NOT told what you were meant
+      to say, so it can't be polite about it — it just writes what it hears;
+   2. Gemini, which listens to how each word sounded and gives a tip.
+   Recordings are never stored.
+   ============================================================ */
+const SPEAK_MAX_B64 = 900000;                       // about 20 seconds
+async function handleSpeak(request, env, ctx){
+  if(!originOk(request, env)) return json(403, { error: "Forbidden" });
+  const ip = request.headers.get("cf-connecting-ip") || "unknown";
+  const limited = rateLimit(ip);
+  if(limited) return json(429, { error: limited });
+  let body; try{ body = await request.json(); }catch(e){ return json(400, { error:"Bad JSON" }); }
+  const audio = typeof body.audio === "string" ? body.audio : "";
+  const text = String(body.text || "").replace(/\s+/g, " ").trim().slice(0, 300);
+  if(!audio || !text) return json(400, { error:"Nothing to check" });
+  if(audio.length > SPEAK_MAX_B64) return json(413, { error:"Too long" });
+  const waits = await chatWaits(env);
+  const before = JSON.stringify(cleanWaits(waits));
+  const [heard, judge] = await Promise.all([
+    speakHear(env, audio, waits).catch(e => { console.warn("hear:", e && e.message); return null; }),
+    speakJudge(env, audio, text, waits).catch(e => { console.warn("judge:", e && e.message); return null; })
+  ]);
+  if(env.PUSH && ctx && ctx.waitUntil && JSON.stringify(cleanWaits(waits)) !== before)
+    ctx.waitUntil(env.PUSH.put("chat:wait", JSON.stringify(cleanWaits(waits)), { expirationTtl: 2 * 86400 }).catch(() => {}));
+  if(heard == null && !judge) return json(429, { error:"QUOTA: the free listeners are used up or busy right now" });
+  return json(200, { heard, judge });
+}
+async function speakHear(env, audio, waits){
+  if(env.GROQ_API_KEY){
+    const bin = atob(audio), buf = new Uint8Array(bin.length);
+    for(let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+    for(const m of ["whisper-large-v3", "whisper-large-v3-turbo"]){
+      if(waits["q:" + m] > Date.now()) continue;
+      try{
+        const fd = new FormData();
+        fd.append("file", new Blob([buf], { type:"audio/wav" }), "a.wav");
+        fd.append("model", m); fd.append("language", "hr"); fd.append("temperature", "0"); fd.append("response_format", "json");
+        const r = await withTimeout(fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
+          method:"POST", headers:{ "Authorization": "Bearer " + env.GROQ_API_KEY }, body: fd }), 12000);
+        if(r.ok) return String((await r.json()).text || "").trim();
+        const d = await r.text().catch(() => "");
+        console.warn("whisper", m, r.status, d.slice(0, 200));
+        const w = chatWaitUntil(r.status, d, r.headers.get("retry-after"), Date.now()); if(w) waits["q:" + m] = w;
+      }catch(e){ console.warn("whisper", m, e && e.message); }
+    }
+  }
+  if(env.AI){
+    const o = await withTimeout(env.AI.run("@cf/openai/whisper-large-v3-turbo", { audio, language: "hr" }), 15000);
+    if(o && typeof o.text === "string") return o.text.trim();
+  }
+  return null;
+}
+async function speakJudge(env, audio, text, waits){
+  if(!env.GEMINI_API_KEY) return null;
+  const words = text.match(/[A-Za-zČčĆćŠšŽžĐđ]+/g) || [];
+  const prompt = `You are a Croatian pronunciation coach. The learner (an English speaker) read this sentence aloud: "${text}"
+Listen to the recording and judge how each word actually SOUNDED. Be honest: don't assume a word was said well because you know what it should be. Be fair too: a foreign accent is fine if a Croatian would understand easily.
+Rules:
+- s: 2 = clear, 1 = understandable but a sound or the stress is off, 0 = wrong word, missing, or hard to understand.
+- č and ć (and dž and đ) count as the same sound: many Croatians don't separate them.
+- Background noise, speed and voice quality are never mistakes.
+- tip: only when s is 1 or 0. One short plain-English sentence saying what you heard and how to fix it, using an English sound to compare. Otherwise "".
+- overall: one short, honest, friendly sentence in English about the most useful thing to work on, or what went well.
+The words, in order: ${JSON.stringify(words)}
+Return ONLY JSON: {"words":[{"w":"<word>","s":2,"tip":""}],"overall":"<sentence>"} with exactly ${words.length} entries in the same order.`;
+  for(const m of MODEL_CHAIN){
+    if(waits["g:" + m] > Date.now()) continue;
+    for(const think of NO_THINKING.has(m) ? [false] : [true, false]){
+      const gc = { maxOutputTokens: 2048, responseMimeType: "application/json" };
+      if(think) gc.thinkingConfig = /^gemini-3/.test(m) ? { thinkingLevel: "minimal" } : { thinkingBudget: 0 };
+      let r;
+      try{
+        r = await withTimeout(fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
+          method:"POST", headers:{ "Content-Type":"application/json", "x-goog-api-key": env.GEMINI_API_KEY },
+          body: JSON.stringify({ contents:[{ role:"user", parts:[{ inlineData:{ mimeType:"audio/wav", data: audio } }, { text: prompt }] }], generationConfig: gc }) }), 15000);
+      }catch(e){ console.warn("judge", m, e && e.message); break; }
+      if(r.status === 400 && think) continue;                // this model doesn't take the thinking setting
+      if(!r.ok){
+        const d = await r.text().catch(() => "");
+        console.warn("judge", m, r.status, d.slice(0, 200));
+        const w = r.status === 400 ? 0 : chatWaitUntil(r.status, d, r.headers.get("retry-after"), Date.now()); if(w) waits["g:" + m] = w;
+        break;
+      }
+      try{
+        const j = await r.json();
+        const t = (((((j.candidates || [])[0] || {}).content || {}).parts) || []).map(p => p.text || "").join("");
+        const o = JSON.parse(t.slice(t.indexOf("{"), t.lastIndexOf("}") + 1));
+        if(Array.isArray(o.words) && o.words.length === words.length)
+          return { words: o.words.map((x, i) => ({ w: words[i], s: [0, 1, 2].includes(+x.s) ? +x.s : 1, tip: String(x.tip || "").slice(0, 220) })), overall: String(o.overall || "").slice(0, 260) };
+      }catch(e){}
+      break;
+    }
+  }
+  return null;
+}
+
+/* ============================================================
    Translate box — Google Translate's free endpoint (the one its own
    web page uses). Every answer is kept for 90 days, so a word you've
    looked up before never asks Google again. If Google says no, the
@@ -936,6 +1035,13 @@ export default {
       if(request.method === "OPTIONS") return new Response(null, { status: 204 });
       try{ return await handleTts(request, env, ctx); }
       catch(e){ console.error("tts route:", e && e.message); return json(500, { error:"TTS error" }); }
+    }
+
+    if(url.pathname === "/api/speak"){
+      if(request.method === "OPTIONS") return new Response(null, { status: 204 });
+      if(request.method !== "POST") return json(405, { error: "Method not allowed" });
+      try{ return await handleSpeak(request, env, ctx); }
+      catch(e){ console.error("speak route:", e && e.message); return json(500, { error:"Speak error" }); }
     }
 
     if(url.pathname === "/api/translate"){

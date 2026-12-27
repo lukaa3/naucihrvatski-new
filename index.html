@@ -506,11 +506,25 @@ details.card > summary::-webkit-details-marker{display:none}
 .gex{margin-top:14px}.gex-s{font-family:var(--display);font-size:19px;line-height:1.4;margin:6px 0 4px}.gex-s b{color:var(--brass)}
 .gex-en{color:var(--stone-dim);font-style:italic;font-size:14px;margin:2px 0 6px}.gex-en summary{cursor:pointer;font-style:normal;font-size:13px}
 .gex-n{font-size:14px;margin:4px 0}
+.aq-q{background:var(--deep-3);border-radius:12px 12px 3px 12px;padding:8px 11px;margin:8px 0 6px 34px;font-size:14.5px}
+.aq-a{font-size:15px;line-height:1.5;margin:6px 0 10px}.aq-a b{color:var(--brass)}.aq-a .linkbtn{font-size:inherit}
+#trPanel [hidden]{display:none}
+.sp-line{font-family:var(--display);font-size:25px;line-height:1.5}
+.sp-w{background:none;border:0;border-bottom:3px solid;padding:0 1px;font:inherit;color:inherit;cursor:pointer}
+.sp-w.s2{border-color:var(--olive)}.sp-w.s1{border-color:#e0a83a}.sp-w.s0{border-color:var(--madder)}
+.sp-t.s1{color:#e0a83a}.sp-t.s0{color:var(--madder)}
+#sp-mic{width:84px;height:84px;border-radius:50%;border:2px solid var(--brass);background:var(--deep-3);color:var(--stone);font-size:34px;cursor:pointer}
+#sp-mic.on{border-color:var(--madder);color:var(--madder);animation:spPulse 1.2s infinite}
+@keyframes spPulse{50%{box-shadow:0 0 0 12px rgba(216,30,44,.18)}}
+@media (prefers-reduced-motion:reduce){#sp-mic.on{animation:none}}
+.sp-bars{display:flex;gap:14px;align-items:flex-end;margin-top:8px}.sp-bars div{display:flex;flex-direction:column;align-items:center;font-size:12px;gap:3px}
+.sp-bars i{width:22px;background:var(--brass);border-radius:4px 4px 0 0}.sp-bars span{color:var(--stone-dim);font-size:11px}
 #trFab{position:fixed;right:16px;bottom:calc(18px + env(safe-area-inset-bottom,0px));z-index:55;width:50px;height:50px;border-radius:50%;border:1px solid var(--line-2);background:var(--ink-2,#132036);font-size:24px;box-shadow:0 6px 20px rgba(0,0,0,.35);cursor:pointer}
 #trPanel{position:fixed;right:12px;bottom:78px;z-index:56;width:min(380px,calc(100vw - 24px));max-height:min(560px,calc(100vh - 110px));overflow:auto;background:var(--ink-2,#132036);border:1px solid var(--line-2);border-radius:16px;padding:12px 14px;box-shadow:0 12px 40px rgba(0,0,0,.5)}
 .tr-top{display:flex;align-items:center;gap:6px;margin-bottom:6px}
 .tr-dir{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:14px}
 .tr-dir span{flex:1}.tr-dir span:last-child{text-align:right}
+#aqIn{width:100%;font-size:16px;font-family:var(--body);box-sizing:border-box}
 #trIn{width:100%;font-size:17px;font-family:var(--body);resize:vertical;box-sizing:border-box}
 .tr-res{font-family:var(--display);font-size:21px;line-height:1.35;margin:10px 0 4px}
 .tr-alts{margin:2px 0 6px}.tr-alt{font-size:13.5px;margin:2px 0}.tr-alt span{color:var(--stone-dim);font-family:var(--mono);font-size:11px;margin-right:4px}
@@ -695,7 +709,7 @@ html,body{max-width:100%;overflow-x:hidden}
    Standard Croatian only: ijekavian, Croatian lexicon.
    ============================================================ */
 
-const VERSION = "10.45";
+const VERSION = "10.46";
 
 /* ============================================================
    CONFIG — fill these in after creating your Supabase project.
@@ -5369,7 +5383,7 @@ function parseTagged(buf){
     const [fixed, note] = corr.split("::").map(x => (x || "").trim());
     if(fixed) fix = { fixed, note: note || "" };
   }
-  return { reply: grab("r"), translation: grab("t"), correction: fix, suggestions: sugg };
+  return { reply: grab("r"), translation: grab("t"), correction: fix, suggestions: sugg, goals: (grab("g").match(/\d+/g) || []).map(Number) };
 }
 
 // Streams the reply, calling onText() with the Croatian so far.
@@ -5489,7 +5503,7 @@ let CUR = "home";
 /* Each tab remembers where you were. Switching tabs brings you back there;
    tapping the tab you're already in takes you to its main page. */
 const TAB_OF = { unit:"gramatika", step:"gramatika", unitall:"gramatika", skill:"lekcije",
-                 forms:"provjera", fwrite:"provjera", slozi:"provjera", slusaj:"provjera", parovi:"provjera", qq:"home" };
+                 forms:"provjera", fwrite:"provjera", slozi:"provjera", slusaj:"provjera", parovi:"provjera", izgovor:"provjera", qq:"home" };
 const tabOf = r => TAB_OF[r] || r;
 const LAST = {};
 function paintNav(){
@@ -5514,7 +5528,7 @@ function go(v, arg){
   CUR = v; paintNav(); paintSlow();
   LAST[tabOf(v)] = { route: v, arg };
   window.scrollTo({top:0, behavior:"instant"});
-  ({home:vHome, lekcije:vSkills, skill:vSkill, unit:vUnit, step:vStep, unitall:vUnitFull, forms:vForms, fwrite:vWrite, slozi:vBuild, slusaj:vDict, parovi:vPairs, qq:vQQ, razgovor:vTalk, provjera:vQuiz,
+  ({home:vHome, lekcije:vSkills, skill:vSkill, unit:vUnit, step:vStep, unitall:vUnitFull, forms:vForms, fwrite:vWrite, slozi:vBuild, slusaj:vDict, parovi:vPairs, izgovor:vSpeak, qq:vQQ, razgovor:vTalk, provjera:vQuiz,
     citanje:vRead, rjecnik:vPacks, kartice:vCards, gramatika:vGrammar, napredak:vSave}[v] || vHome)(arg);
 }
 function saveBanner(){
@@ -6050,6 +6064,14 @@ function vHome(){
       </div>
     </div>
     <div class="grid g2" style="margin-top:14px">${wordCardHTML()}${verbCardHTML()}</div>
+    <div class="grid g2" style="margin-top:14px">
+      <div class="card"><div class="kicker">say it out loud · reci naglas</div>
+        <p style="color:var(--stone-dim);font-size:14.5px;margin:4px 0 12px">Five sentences, and it tells you how each word sounded.</p>
+        <button class="btn sm" onclick="go('izgovor')">🎤 ${dual(spDone() >= 5 ? "Done today ✓" : spDone() ? `Continue ${spDone()} / 5` : "Speak","Govori")}</button></div>
+      <div class="card"><div class="kicker">daily story · dnevna priča</div>
+        <p style="color:var(--stone-dim);font-size:14.5px;margin:4px 0 12px">${S.story ? esc(S.story.t) + " · " + (storyPart() >= 0 ? "today's part is ready" : "a new part is waiting") : "A story that continues a little every day."}</p>
+        <button class="btn sm" onclick="storyGo()">📖 ${dual("Read","Čitaj")}</button></div>
+    </div>
     <div style="margin-top:14px">${streakCardHTML()}</div>
     ${qqCardHTML()}
 
@@ -6799,6 +6821,55 @@ function ago(t){
   const days = Math.floor(d/86400);
   return days === 1 ? "jučer" : days + " dana";
 }
+/* 🎯 Missions: a short role-play with three things to get done. A new one opens as you reach its unit. */
+const MISSIONS = [
+  {k:"m1", u:2,  e:"👋", l:"Novi prijatelj", en:"Make a new friend", s:"You are Luka, a friendly guy the learner just met at a party in Zagreb.", g:["Say hello","Say your name","Ask how they are"]},
+  {k:"m2", u:5,  e:"🍲", l:"Kod bake i djeda", en:"Dinner with your grandparents", s:"You are the learner's warm Croatian grandmother (baka). The learner is at your table for dinner, grandpa is there too, and you keep offering more food. Speak to them with ti.", g:["Say how you are","Say something you like to eat or drink","Tell them one thing you do these days (school, work, sport)"]},
+  {k:"m3", u:6,  e:"🗺️", l:"Izgubljeni u Splitu", en:"Lost in Split", s:"You are a helpful local on a street in Split. The learner stops you because they're lost. Give short, clear directions.", g:["Politely get their attention","Ask where the Riva is","Say thank you"]},
+  {k:"m4", u:7,  e:"🚆", l:"Karta za vlak", en:"Buy a train ticket", s:"You are the ticket clerk at the main train station in Zagreb. Trains to Split and Rijeka run today.", g:["Ask for a ticket and say where to","Ask what time the train leaves","Ask how much it costs"]},
+  {k:"m5", u:8,  e:"☕", l:"Kava u Splitu", en:"Order at a café in Split", s:"You are a relaxed waiter at a café on the Riva in Split.", g:["Order something to drink","Order one more thing","Ask for the bill"]},
+  {k:"m6", u:9,  e:"🍅", l:"Na tržnici", en:"Shop at the market", s:"You are a cheerful seller at the Dolac market in Zagreb with fruit, vegetables and cheese. You're out of strawberries.", g:["Ask for an amount of something (a kilo, half a kilo…)","Ask if they have something else","Ask how much it all costs"]},
+  {k:"m7", u:10, e:"📱", l:"Gdje si?", en:"Find each other in town", s:"You are the learner's friend Ana, on the phone. You're both in Zagreb and trying to meet up.", g:["Say where you are","Ask where she is","Agree on a place to meet"]},
+  {k:"m8", u:11, e:"🎁", l:"Poklon", en:"Buy a present", s:"You are a shop assistant in a small gift shop in Dubrovnik.", g:["Say who the present is for","Say what that person likes","Choose something"]},
+  {k:"m9", u:12, e:"🚗", l:"Vikend na moru", en:"Plan a weekend at the sea", s:"You are the learner's friend Marko. You're planning a weekend trip to the coast together.", g:["Say who you're going with","Say how you're travelling (by car, by bus…)","Say what you want to do there"]},
+  {k:"m10",u:14, e:"🗣️", l:"Kako je bilo?", en:"Tell them about yesterday", s:"You are the learner's curious Croatian cousin. You want to hear all about their day yesterday.", g:["Say where you were yesterday","Say what you did","Say something you ate or drank"]},
+  {k:"m11",u:15, e:"☀️", l:"Planovi za ljeto", en:"Summer plans", s:"You are the learner's Croatian friend Iva, excited about the summer.", g:["Say where you'll go","Say what you'll do there","Invite her to come along"]},
+  {k:"m12",u:16, e:"🍽️", l:"Problem u restoranu", en:"Fix a problem at a restaurant", s:"You are a polite waiter in Rijeka. You brought the learner the wrong dish.", g:["Politely say it isn't what you ordered","Say what you would like instead","Accept the fix and thank them"]}
+];
+const missionOpen = m => unitState(UNITS.find(u => u.id === m.u)) !== "locked";
+const missionOf = c => c && c.mission ? MISSIONS.find(m => m.k === c.mission) : null;
+const chatSc = c => missionOf(c) || SCENARIOS.find(x => x.k === c.scenario);
+function startMission(k){
+  const m = MISSIONS.find(x => x.k === k); if(!m || !missionOpen(m)) return;
+  if(CH.busy) return;
+  const c = newChat(S.scenario, S.level); c.mission = k; c.goals = []; c.title = m.e + " " + m.en;
+  save(); vTalk();
+  const g = $("#talkbox"); if(g) g.scrollIntoView({ behavior:"smooth", block:"start" });
+}
+function missionsHTML(){
+  const done = S.mis || {}, next = MISSIONS.find(m => !missionOpen(m));
+  return `<div class="card">
+    <div style="display:flex;justify-content:space-between;gap:10px"><div class="kicker">missions · misije</div><span style="font-size:13px;color:var(--stone-dim)">${MISSIONS.filter(m => done[m.k]).length} / ${MISSIONS.length} done</span></div>
+    <p style="font-size:14.5px;color:var(--stone-dim);margin:2px 0 12px">A real situation with three things to get done. Get all three and it's a ✅.</p>
+    <div class="chips">${MISSIONS.filter(missionOpen).map(m => `<button class="chip" onclick="startMission('${m.k}')">${done[m.k] ? "✅" : m.e} ${dual(esc(m.en), esc(m.l))}</button>`).join("")}
+      ${next ? `<span class="chip" style="opacity:.55;cursor:default">🔒 ${dual(esc(next.en), "opens at Unit " + unitNo(next.u))}</span>` : ""}</div></div>`;
+}
+function goalsHTML(c){
+  const m = missionOf(c); if(!m) return "";
+  const g = c.goals || [];
+  return m.g.map((t, i) => `<div style="font-size:14.5px;margin:3px 0;${g.includes(i + 1) ? "color:var(--olive)" : ""}">${g.includes(i + 1) ? "✅" : "⬜"} ${esc(t)}</div>`).join("") +
+    (g.length === m.g.length ? `<div style="margin-top:8px;font-size:14.5px"><b>Mission done!</b> Keep chatting, or pick another one above.</div>` : "");
+}
+function missionGoals(chat, nums){
+  const m = missionOf(chat); if(!m || !nums || !nums.length) return;
+  const all = [...new Set([...(chat.goals || []), ...nums.filter(n => n >= 1 && n <= m.g.length)])].sort();
+  const was = (chat.goals || []).length; chat.goals = all;
+  if(all.length === m.g.length && was < all.length){
+    S.mis = S.mis || {}; const first = !S.mis[m.k]; S.mis[m.k] = S.mis[m.k] || Date.now();
+    if(first) addXP(20); else save();
+    celebrate("Misija gotova!", m.en);
+  }
+}
 const LEVELS = [
   {k:"A1", l:"Početnik", en:"Beginner", d:"very short sentences, present tense, common words, lots of scaffolding"},
   {k:"A2", l:"Osnovni",  en:"Elementary", d:"short everyday sentences, past and future allowed, basic cases"},
@@ -6808,13 +6879,15 @@ const LEVELS = [
 function vTalk(){
   const cur = curChat();
   const list = Object.values(S.chats||{}).sort((a,b)=>(b.updated||b.created)-(a.updated||a.created));
-  const sc = SCENARIOS.find(x=>x.k===S.scenario) || SCENARIOS[0];
+  const ms = missionOf(cur);
+  const sc = ms || SCENARIOS.find(x=>x.k===S.scenario) || SCENARIOS[0];
   shell("razgovor · conversation", "Pričaj sa <i>mnom</i>",
     "Pick a situation and type back in Croatian. Every reply comes with a translation you can ignore once you don't need it, a gentle correction when you slip, and three things you could say next.",
-    `<div class="card">
-      <div class="kicker">situation · situacija</div>
+    `${missionsHTML()}
+    <div class="card" style="margin-top:14px">
+      <div class="kicker">or just chat · situation · situacija</div>
       <div class="chips" style="margin-bottom:14px">${SCENARIOS.map(s=>
-        `<button class="chip" aria-pressed="${s.k===S.scenario}" onclick="setScenario('${s.k}')">${dual(s.en, s.l)}</button>`).join("")}</div>
+        `<button class="chip" aria-pressed="${!ms && s.k===S.scenario}" onclick="setScenario('${s.k}')">${dual(s.en, s.l)}</button>`).join("")}</div>
       <div class="kicker">level · razina</div>
       <div class="chips">${LEVELS.map(l=>
         `<button class="chip" aria-pressed="${l.k===S.level}" onclick="setLevel('${l.k}')">${dual(l.k + " · " + l.en, l.l)}</button>`).join("")}
@@ -6827,7 +6900,7 @@ function vTalk(){
         <button class="btn sm" onclick="startChat()">+ New conversation</button>
       </div>
       ${list.length ? `<div class="chatlist">${list.map(c=>{
-        const sc = SCENARIOS.find(x=>x.k===c.scenario);
+        const sc = chatSc(c);
         const last = c.hist[c.hist.length-1];
         const on = c.id === S.chatId;
         return `<div class="chatrow${on?" on":""}" onclick="openChat('${c.id}')">
@@ -6842,8 +6915,9 @@ function vTalk(){
       }).join("")}</div>` : `<p style="font-size:14px;color:var(--stone-dim);margin:0">No saved conversations yet. Type below and it saves itself.</p>`}
     </div>
 
-    <div class="card" style="margin-top:14px">
-      <div class="kicker">${esc(sc.l)} · ${esc(sc.en)}</div>
+    <div class="card" style="margin-top:14px" id="talkbox">
+      <div class="kicker">${ms ? "mission · " : ""}${esc(sc.l)} · ${esc(sc.en)}</div>
+      ${ms ? `<div id="goals" class="note" style="margin:4px 0 12px"></div>` : ""}
       <div class="chat" id="chat"></div>
       <div id="sugg" class="hintbar"></div>
       <div class="composer">
@@ -6860,12 +6934,13 @@ function vTalk(){
 function setScenario(k){
   const c = curChat();
   S.scenario = k;
-  if(c.hist.length) newChat(k, S.level); else { c.scenario = k; }
+  if(c.hist.length) newChat(k, S.level); else { c.scenario = k; delete c.mission; delete c.goals; c.title = ""; }
   save(); vTalk();
 }
 function setLevel(k){ S.level = k; curChat().level = k; save(); vTalk(); }
 
 function paintChat(){
+  const gb = $("#goals"); if(gb) gb.innerHTML = goalsHTML(curChat());
   const c = $("#chat"); if(!c) return;
   c.innerHTML = CH.hist.map(m=>{
     if(m.who==="me") return `<div class="msg me"><div class="cro">${esc(m.hr)}</div></div>`;
@@ -6887,11 +6962,19 @@ function paintChat(){
 function useSugg(t){ const i=$("#say"); i.value=t; i.focus(); }
 
 function tutorSystem(){
-  const sc = SCENARIOS.find(x=>x.k===S.scenario) || SCENARIOS[0];
+  const ms = missionOf(curChat());
+  const sc = ms || SCENARIOS.find(x=>x.k===S.scenario) || SCENARIOS[0];
   const lv = LEVELS.find(x=>x.k===S.level) || LEVELS[0];
   return STYLE_RULES + `
 ROLE: ${sc.s}
-The learner is a teenage English speaker at CEFR ${lv.k} (${lv.en}). Match that: ${lv.d}.
+${ms ? `
+THIS IS A MISSION. The learner has to get these done by saying them in Croatian:
+${ms.g.map((g, i) => (i + 1) + ". " + g).join("\n")}
+- Play your role so each goal comes up naturally. Never do a goal for them, and don't list the goals.
+- After your reply, add one tag with the numbers of ALL goals the learner has managed so far in the whole conversation, for example <g>1,3</g>. Use <g></g> if none yet.
+- Count a goal when their Croatian gets the meaning across, even with mistakes or missing accents. Don't count it if they wrote it in English or only you said it.
+- Once all are done, wrap up the scene warmly.
+` : ""}The learner is a teenage English speaker at CEFR ${lv.k} (${lv.en}). Match that: ${lv.d}.
 
 HOW TO BEHAVE:
 - Speak ONLY Croatian in the "reply" field. Keep it to 1-2 sentences and always end with a question so the conversation continues.
@@ -6975,7 +7058,7 @@ async function sendMsg(){
     if(live.parentNode) live.remove();
 
     CH.hist.push({who:"bot", hr:j.reply, tr:j.translation, fix:j.correction||null, sugg:j.suggestions||[]});
-    touchChat(); addXP(3);
+    touchChat(); addXP(3); missionGoals(curChat(), j.goals);
     if($("#cherr")) $("#cherr").innerHTML = "";
   }catch(e){
     CH.hist.push({who:"bot", hr:"Something went wrong.", tr:"The connection failed — details below.", sugg:[]});
@@ -7618,6 +7701,182 @@ function newPairs(){
 function mpAddNew(){
   MP.words.filter(w => w.kind === "new").forEach(w => { const k = cardKey(w.hr, w.en); if(!S.cards[k]) putCard(k, { src: "Match pairs", added: Date.now() }); });
   save(); toast("New words added to your flashcards ★"); paintPairs();
+}
+/* ============================================================
+   🎤 SAY IT OUT LOUD — five sentences a day. You record, two listeners
+   check it: one writes down what it hears without knowing the sentence,
+   the other judges how each word sounded. č/ć never counts against you.
+   ============================================================ */
+let SP = null, REC = null;
+const spFold = w => String(w).toLowerCase().replace(/[čć]/g, "c").replace(/š/g, "s").replace(/ž/g, "z").replace(/đ/g, "d").replace(/dj/g, "d");
+const spWords = t => String(t).match(/[A-Za-zČčĆćŠšŽžĐđ]+/g) || [];
+function lev(a, b){
+  let p = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for(let i = 1; i <= a.length; i++){ const c = [i]; for(let j = 1; j <= b.length; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = c; }
+  return p[b.length];
+}
+const spSim = (a, b) => { a = spFold(a); b = spFold(b); return 1 - lev(a, b) / Math.max(a.length, b.length, 1); };
+// line up what was heard with the sentence: 2 heard it, 1 nearly, 0 didn't
+function spAlign(target, heard){
+  const T = spWords(target), H = spWords(heard), n = T.length, m = H.length;
+  const d = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+  for(let i = 1; i <= n; i++) for(let j = 1; j <= m; j++) d[i][j] = Math.max(d[i-1][j], d[i][j-1], d[i-1][j-1] + (spSim(T[i-1], H[j-1]) >= .5 ? spSim(T[i-1], H[j-1]) : 0));
+  const out = T.map(w => ({ w, s: 0, h: "" }));
+  let i = n, j = m;
+  while(i && j){
+    const x = spSim(T[i-1], H[j-1]);
+    if(x >= .5 && Math.abs(d[i][j] - d[i-1][j-1] - x) < 1e-9){ out[i-1].s = x === 1 ? 2 : 1; out[i-1].h = H[j-1]; i--; j--; }
+    else if(d[i-1][j] >= d[i][j-1]) i--; else j--;
+  }
+  return out;
+}
+function spMerge(target, res){
+  const ear = res.heard != null ? spAlign(target, res.heard) : null;
+  const jw = res.judge && res.judge.words && res.judge.words.length === spWords(target).length ? res.judge.words : null;
+  return spWords(target).map((w, i) => {
+    const e = ear && ear[i], j = jw && jw[i];
+    if(!j) return { w, s: e ? e.s : 1, tip: e && e.s < 2 ? (e.h ? `It sounded like “${e.h}”.` : "This one didn't come through.") : "" };
+    if(j.s === 2 && e && !e.s) return { w, s: 1, tip: "Close, but one of the two listeners didn't catch it. Say it a little clearer." };
+    return { w, s: j.s, tip: j.tip };
+  });
+}
+function spDay(){
+  S.sp = S.sp || {}; S.sp.d = S.sp.d || {}; S.sp.again = S.sp.again || [];
+  const k = todayKey();
+  if(!S.sp.d[k] || !S.sp.d[k].q.length){
+    const pool = shuffle(courseSentences().filter(x => { const n = spWords(x.hr).length; return n >= 3 && n <= 9 && (!x.u || unitState(UNITS.find(u => u.id === x.u)) !== "locked"); }));
+    const open = pool.filter(x => x.u), old = new Set(Object.values(S.sp.d).flatMap(d => d.q.map(x => x.hr)));
+    const back = S.sp.again.slice(0, 2);                       // the ones that gave you trouble come back
+    const q = back.slice();
+    [...open.filter(x => !old.has(x.hr)), ...pool.filter(x => !old.has(x.hr)), ...pool].forEach(x => { if(q.length < 5 && !q.some(y => y.hr === x.hr)) q.push({ hr: x.hr, en: x.en }); });
+    S.sp.d[k] = { q, r: {} };
+    Object.keys(S.sp.d).sort().slice(0, -30).forEach(o => delete S.sp.d[o]);
+    save();
+  }
+  return S.sp.d[k];
+}
+const spDone = () => { const d = ((S.sp || {}).d || {})[todayKey()]; return d ? d.q.filter(x => d.r[x.hr] != null).length : 0; };
+function vSpeak(){
+  const d = spDay();
+  if(!SP || SP.day !== todayKey()){ const i = d.q.findIndex(x => d.r[x.hr] == null); SP = { day: todayKey(), i: i < 0 ? 0 : i, cur: null, res: null, state: "" }; }
+  if(!SP.cur) SP.cur = d.q[SP.i];
+  shell("izgovor · pronunciation", "Reci <i>naglas</i>",
+    "Five sentences a day. Listen, say it, and see which words came through clearly.",
+    `<div class="card" id="sp-card"></div>
+     <div class="card" style="margin-top:14px"><div class="kicker">your own sentence · tvoja rečenica</div>
+       <div class="composer"><input id="sp-own" placeholder="Type any Croatian sentence…" autocomplete="off" maxlength="160"><button class="btn sm" onclick="spOwn()">${dual("Use it","Uzmi")}</button></div></div>
+     <div id="sp-week"></div>`);
+  $("#sp-own").addEventListener("keydown", e => { if(e.key === "Enter") spOwn(); });
+  spPaint();
+}
+function spPaint(){
+  const c = $("#sp-card"); if(!c || !SP) return;
+  const d = spDay(), x = SP.cur;
+  if(!x){ c.innerHTML = `<p style="margin:0">Finish the first unit's steps to get sentences here. You can type your own below.</p>`; return; }
+  const dots = d.q.map((q, i) => `<button class="chip" aria-pressed="${!SP.own && i === SP.i}" onclick="spGo(${i})">${d.r[q.hr] != null ? (d.r[q.hr] >= .8 ? "✓" : "~") : i + 1}</button>`).join("");
+  const r = SP.res;
+  let k = -1;
+  const line = r ? esc(x.hr).replace(/[A-Za-zČčĆćŠšŽžĐđ]+/g, t => { const w = r.words[++k]; return w ? `<button class="sp-w s${w.s}" onclick="speak('${esc(t)}')">${t}</button>` : t; }) : esc(x.hr);
+  const tips = r ? r.words.filter(w => w.s < 2 && w.tip) : [];
+  const good = r ? r.words.filter(w => w.s === 2).length : 0;
+  const rec = SP.state === "rec", busy = SP.state === "busy";
+  c.innerHTML = `<div class="chips" style="margin-bottom:12px">${dots}</div>
+    ${SP.own ? `<div class="kicker">your own sentence</div>` : ""}
+    <div class="sp-line">${line} ${spk(x.hr)}</div>
+    ${x.en ? `<div style="color:var(--stone-dim);font-size:15px;margin:2px 0 4px">${esc(x.en)}</div>` : ""}
+    <div style="text-align:center;margin:18px 0 6px">
+      <button id="sp-mic" class="${rec ? "on" : ""}" ${busy ? "disabled" : ""} onclick="${rec ? "spStop()" : "spStart()"}" aria-label="${rec ? "Stop" : "Record"}">${busy ? `<span class="spin"></span>` : rec ? "■" : "🎤"}</button>
+      <div style="font-size:13.5px;color:var(--stone-dim);margin-top:8px">${busy ? "Listening to it…" : rec ? "Say it now, then tap to stop" : r ? "Tap to try again" : "Tap, then say the sentence"}</div>
+    </div>
+    ${SP.err ? `<p style="color:var(--madder);font-size:14.5px;text-align:center">${SP.err}</p>` : ""}
+    ${r ? `<div class="note" style="margin-top:10px">
+        <b>${good === r.words.length ? "Odlično! Every word was clear." : good / r.words.length >= .7 ? `Vrlo dobro! ${good} of ${r.words.length} words clear.` : `${good} of ${r.words.length} words clear. Listen once more and try again.`}</b>
+        ${tips.map(w => `<div style="margin-top:6px"><b class="sp-t s${w.s}">${esc(w.w)}</b> ${esc(w.tip)}</div>`).join("")}
+        ${r.overall ? `<div style="margin-top:6px;color:var(--stone-dim)">${esc(r.overall)}</div>` : ""}
+        ${r.heard ? `<div style="margin-top:6px;font-size:13px;color:var(--stone-dim)">What it heard: “${esc(r.heard)}”</div>` : ""}
+      </div>
+      <div class="chips" style="margin-top:12px">
+        ${SP.mine ? `<button class="btn ghost sm" onclick="spMine()">▶ ${dual("Hear yourself","Poslušaj sebe")}</button>` : ""}
+        ${SP.own ? `<button class="btn sm" onclick="spGo(${SP.i})">${dual("Back to today's five","Natrag")}</button>`
+          : spDone() < d.q.length ? `<button class="btn sm" onclick="spNext()">${dual("Next sentence","Sljedeća")} →</button>` : `<span style="color:var(--olive);align-self:center">✓ All five done for today</span>`}
+      </div>` : ""}`;
+  const w = $("#sp-week"), days = Object.entries((S.sp || {}).d || {}).sort((a, b) => a[0] < b[0] ? -1 : 1).map(([k, v]) => [k, Object.values(v.r)]).filter(x => x[1].length).slice(-7);
+  if(w) w.innerHTML = days.length ? `<div class="card" style="margin-top:14px"><div class="kicker">words that came through · zadnji dani</div>
+    <div class="sp-bars">${days.map(([k, r]) => { const p = Math.round(100 * r.reduce((a, b) => a + b, 0) / r.length); return `<div><i style="height:${Math.max(4, p * .6)}px"></i><b>${p}%</b><span>${+k.slice(8)}.${+k.slice(5, 7)}.</span></div>`; }).join("")}</div></div>` : "";
+}
+function spReset(){ spCancel(); SP.res = null; SP.err = ""; SP.state = ""; SP.mine = null; }
+function spGo(i){ spReset(); SP.own = false; SP.i = i; SP.cur = spDay().q[i]; spPaint(); }
+function spNext(){ const d = spDay(); let i = d.q.findIndex((x, n) => n > SP.i && d.r[x.hr] == null); if(i < 0) i = d.q.findIndex(x => d.r[x.hr] == null); spGo(i < 0 ? 0 : i); }
+function spOwn(){ const t = $("#sp-own").value.replace(/\s+/g, " ").trim(); if(!spWords(t).length) return; spReset(); SP.own = true; SP.cur = { hr: t, en: "" }; spPaint(); $("#sp-card").scrollIntoView({ behavior:"smooth", block:"start" }); }
+function spMine(){ if(!SP.mine) return; const a = new Audio(URL.createObjectURL(SP.mine)); a.play().catch(() => {}); }
+const spSession = t => { try{ if(navigator.audioSession) navigator.audioSession.type = t; }catch(e){} };   // iPhone: "playback" blocks the microphone
+function spCancel(){
+  if(!REC) return; const r = REC; REC = null; clearInterval(r.tick);
+  try{ r.mr.onstop = null; if(r.mr.state !== "inactive") r.mr.stop(); }catch(e){}
+  r.stream.getTracks().forEach(t => t.stop()); spSession("playback");
+}
+async function spStart(){
+  if(REC || SP.state) return;
+  SP.err = ""; SP.state = "wait";
+  try{ TTS.seq++; ttsStopStream(); if(TTS.audio) TTS.audio.pause(); if(window.speechSynthesis) speechSynthesis.cancel(); }catch(e){}
+  const ac = ttsCtx(); try{ if(ac && ac.state !== "running") ac.resume(); }catch(e){}
+  if(!navigator.mediaDevices || !window.MediaRecorder){ SP.state = ""; SP.err = "This browser can't record. Try the latest Safari or Chrome."; return spPaint(); }
+  spSession("play-and-record");
+  const cur = SP.cur;
+  let stream;
+  try{ stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, autoGainControl: true } }); }
+  catch(e){ spSession("playback"); SP.state = "";
+    SP.err = e && e.name === "NotAllowedError" ? "The microphone is blocked. Allow it for this site in your phone or browser settings, then try again." : "Couldn't find a microphone.";
+    return spPaint(); }
+  if(CUR !== "izgovor" || SP.cur !== cur){ stream.getTracks().forEach(t => t.stop()); spSession("playback"); SP.state = ""; return; }
+  const mr = new MediaRecorder(stream), parts = [], t0 = Date.now();
+  mr.ondataavailable = e => { if(e.data && e.data.size) parts.push(e.data); };
+  mr.onstop = () => { stream.getTracks().forEach(t => t.stop()); spSession("playback"); spCheck(cur, new Blob(parts, { type: mr.mimeType })); };
+  REC = { mr, stream, tick: setInterval(() => { if(CUR !== "izgovor"){ spCancel(); SP.state = ""; } else if(Date.now() - t0 > 14000) spStop(); }, 250) };
+  mr.start(); SP.state = "rec"; SP.res = null; spPaint();
+}
+function spStop(){
+  if(!REC) return; const r = REC; REC = null; clearInterval(r.tick);
+  SP.state = "busy"; spPaint();
+  setTimeout(() => { try{ r.mr.stop(); }catch(e){} }, 200);          // don't clip the last sound
+}
+// phone recordings come in different formats: turn them all into a small plain WAV
+async function spWav(blob){
+  const ac = ttsCtx(), raw = await blob.arrayBuffer();
+  const b = await new Promise((ok, no) => { const p = ac.decodeAudioData(raw, ok, no); if(p && p.catch) p.catch(no); });
+  const oc = new OfflineAudioContext(1, Math.max(1, Math.ceil(b.duration * 16000)), 16000), src = oc.createBufferSource();
+  src.buffer = b; src.connect(oc.destination); src.start();
+  const f = (await oc.startRendering()).getChannelData(0), pcm = new Int16Array(f.length);
+  let peak = 0; for(let i = 0; i < f.length; i++) peak = Math.max(peak, Math.abs(f[i]));
+  const g = peak > 0 ? Math.min(8, .9 / peak) : 1;                     // quiet phones: turn it up
+  for(let i = 0; i < f.length; i++) pcm[i] = Math.max(-1, Math.min(1, f[i] * g)) * 32767;
+  return { wav: wavBytes(new Uint8Array(pcm.buffer), 16000), peak, dur: b.duration };
+}
+function b64(u8){ let s = ""; for(let i = 0; i < u8.length; i += 8192) s += String.fromCharCode.apply(null, u8.subarray(i, i + 8192)); return btoa(s); }
+async function spCheck(x, blob){
+  const own = SP.own;
+  try{
+    let a; try{ a = await spWav(blob); }catch(e){ throw new Error("I couldn't read that recording. Try once more."); }
+    if(SP.cur !== x) return;
+    if(a.dur < .5 || a.peak < .015) throw new Error("I couldn't hear anything. Hold the phone a bit closer and try again.");
+    SP.mine = new Blob([a.wav], { type:"audio/wav" });
+    const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 60000);
+    let r; try{ r = await fetch("/api/speak", { method:"POST", headers:{ "Content-Type":"application/json" }, signal: ctrl.signal, body: JSON.stringify({ text: x.hr, audio: b64(a.wav) }) }); }
+    catch(e){ throw new Error("Couldn't reach the server. Check your internet and try again."); }finally{ clearTimeout(timer); }
+    if(!r.ok) throw new Error(r.status === 429 ? "The free listeners are busy or used up right now. Try again in a minute." : "Something went wrong checking that. Try again.");
+    const j = await r.json(), words = spMerge(x.hr, j);
+    const score = words.reduce((n, w) => n + w.s / 2, 0) / words.length;
+    if(!own){
+      const d = spDay(), first = d.r[x.hr] == null, was = spDone();
+      if(d.q.some(q => q.hr === x.hr)) d.r[x.hr] = Math.max(d.r[x.hr] || 0, score);
+      S.sp.again = S.sp.again.filter(q => q.hr !== x.hr); if(d.r[x.hr] < .8) S.sp.again = [{ hr: x.hr, en: x.en }].concat(S.sp.again).slice(0, 10);
+      if(first) addXP(4); else save();
+      if(was < d.q.length && spDone() === d.q.length) celebrate("Bravo!", "You said all five out loud today.");
+    }
+    if(SP.cur !== x) return;
+    SP.res = { words, heard: j.heard, overall: j.judge && j.judge.overall };
+  }catch(e){ if(SP.cur !== x) return; SP.err = esc(e.message); }
+  SP.state = ""; if(CUR === "izgovor") spPaint();
 }
 function vPairs(){
   if(!MP) newPairs();
@@ -8406,7 +8665,12 @@ function vQuiz(){
       </div></div>` : "";
   shell("provjera · test yourself", "Koliko <i>znaš</i>?",
     "Two ways to test: a mixed round pulled straight from the course, or a fresh set written for you on the spot. The generated ones never repeat, so you can't pass by remembering the answer order.",
-    `${resume}<div class="card practise">
+    `${resume}<div class="card practise" style="margin-bottom:14px">
+      <div class="kicker">say it out loud · reci naglas</div>
+      <p style="font-size:14.5px;color:var(--stone-dim);margin:2px 0 12px">Five sentences a day. Record yourself and see which words came through clearly.</p>
+      <button class="btn" onclick="go('izgovor')">🎤 ${dual(spDone() ? `Speak — ${spDone()} / 5 today` : "Start speaking","Govori")}</button>
+    </div>
+    <div class="card practise">
       <div class="kicker">practise the forms · vježbaj padeže</div>
       <p style="font-size:14.5px;color:var(--stone-dim);margin:2px 0 12px">Reps for the endings. A case opens here once you've passed its unit's big quiz.</p>
       <div style="display:flex;gap:9px;flex-wrap:wrap">
@@ -8492,7 +8756,7 @@ const GLOSSCACHE = translationCache;            // older code refers to it by th
 function vRead(){
   shell("čitanje · reading", "Pročitaj pa <i>odgovori</i>",
     "A short text written at your level, then questions about it. Tap any word you don't know and it'll tell you — including what its dictionary form is, which matters a lot in a language where every noun has seven shapes.",
-    `<div class="card">
+    `${storyCard()}<div class="card">
       <button class="btn" style="margin-bottom:14px" onclick="surpriseRead()">🎲 ${dual("Surprise me!","Iznenadi me!")}</button>
       <div class="kicker">or pick a topic · ili odaberi temu</div>
       <div class="chips" style="margin-bottom:14px">${READING_TOPICS.map(t=>
@@ -8513,9 +8777,81 @@ function keepReading(){
   if(!RD || !RD.text) return;
   const gloss = {};
   passageWords(RD.text).forEach(w => { const k = norm(w); if(translationCache[k]) gloss[k] = translationCache[k]; });
+  if(RD.story != null){                                       // a story part keeps its own words, not your last reading's
+    const p = ((S.story || {}).parts || [])[RD.story];
+    if(p && p.text === RD.text){ p.gloss = gloss; if(RD.titleEn) p.titleEn = RD.titleEn; save(); }
+    return;
+  }
   const { title, titleEn, text, translation, glossary, questions, topic, at } = RD;
   S.lastRead = { title, titleEn, text, translation, glossary, questions, topic, at: at || Date.now(), gloss };
   save();
+}
+/* 📖 Daily story: one short chapter a day, ten chapters, built from words you learned lately. */
+const STORY_LEN = 10;
+const storyPart = () => { const p = ((S.story || {}).parts || []); return p.findIndex(x => x.d === todayKey()); };
+function storyWords(){
+  const mine = Object.entries(S.cards || {}).filter(([k, c]) => !isPhraseCard(k, c)).sort((a, b) => (b[1].t || b[1].added || 0) - (a[1].t || a[1].added || 0)).slice(0, 25).map(([k]) => splitCard(k)[0].split(" / ")[0].trim());
+  const i = unitNo(firstOpen()) - 1;
+  const course = UNITS.slice(Math.max(0, i - 1), i + 1).flatMap(u => u.vocab.map(v => v[0].split(" / ")[0].trim()));
+  return [...new Set(shuffle(mine).slice(0, 12).concat(shuffle(course).slice(0, 8)))];
+}
+function storyCard(){
+  const st = S.story, i = storyPart(), n = st ? st.parts.length : 0, fresh = !st || (n >= STORY_LEN && i < 0);
+  return `<div class="card" style="margin-bottom:14px"><div style="display:flex;justify-content:space-between;gap:10px"><div class="kicker">daily story · dnevna priča</div>
+      <span style="font-size:13px;color:${i >= 0 ? "var(--olive)" : "var(--brass)"}">${i >= 0 ? "✓ today's part is out" : "new part today"}</span></div>
+    ${!fresh ? `<div style="font-family:var(--display);font-size:22px">${esc(st.t)}</div>` : ""}
+    <p style="font-size:14.5px;color:var(--stone-dim);margin:2px 0 12px">${fresh ? "A story that continues a little every day, written with words you learned lately." : `${esc(st.te)} · part ${i >= 0 ? i + 1 : n + 1} of ${STORY_LEN}`}</p>
+    <div class="chips"><button class="btn" id="storyBtn" onclick="storyGo()">📖 ${i >= 0 ? dual("Read today's part","Čitaj") : fresh ? dual("Start the story","Počni priču") : dual("What happens next?","Što je dalje?")}</button>
+      ${!fresh ? st.parts.map((p, k) => k === i ? "" : `<button class="chip" onclick="storyOpen(${k})">${k + 1}</button>`).join("") : ""}
+      ${RD && RD.story != null && S.lastRead ? `<button class="btn ghost sm" onclick="RD=null;vRead()">My other reading</button>` : ""}</div></div>`;
+}
+function storyOpen(i){
+  const p = S.story.parts[i]; if(!p) return;
+  RD = Object.assign({}, p, { story: i, topic: `${S.story.t} · part ${i + 1}` });
+  Object.assign(translationCache, p.gloss || {});
+  (p.glossary || []).forEach(g => { if(!translationCache[norm(g[0])]) translationCache[norm(g[0])] = g[1]; });
+  if(CUR !== "citanje") go("citanje"); else vRead();
+  const o = $("#rout"); if(o) o.scrollIntoView({ behavior:"smooth", block:"start" });
+}
+let STORY_BUSY = false;
+async function storyGo(){
+  if(STORY_BUSY) return;
+  if(CUR !== "citanje") go("citanje");
+  const i = storyPart(); if(i >= 0) return storyOpen(i);
+  STORY_BUSY = true;
+  const day = todayKey(), old = S.story, cont = old && old.parts.length < STORY_LEN ? old : null, n = cont ? cont.parts.length + 1 : 1;
+  const out = $("#rout"), b = $("#storyBtn"); if(b) b.disabled = true;
+  if(out) out.innerHTML = `<div class="card" style="margin-top:14px"><span class="spin"></span> Writing part ${n}…</div>`;
+  const words = storyWords(), reached = UNITS.filter(u => unitState(u) !== "locked").map(u => u.title).join("; ");
+  const prompt = `You are writing a story in ${STORY_LEN} short daily parts for a Croatian learner at CEFR ${S.level}. Write part ${n}.
+${cont ? `Title: ${cont.t} (${cont.te})\nStory so far: ${cont.sum}\nThe last part ended like this: "${cont.parts[cont.parts.length - 1].text.slice(-350)}"\nContinue directly from there. Keep the same people, places and facts.`
+  : `Start a new story: one or two likeable characters with Croatian names, a real place in Croatia, and a small mystery, trip or funny problem that can carry ${STORY_LEN} parts.${old ? ` Make it completely different from the last one: "${old.te}".` : ""}`}
+${n === STORY_LEN ? "This is the last part: give it a satisfying ending." : "End on something that makes them want tomorrow's part."}
+Length: ${S.level === "A1" ? "60-90" : S.level === "A2" ? "100-140" : "150-200"} words. Short, natural sentences.
+Use as many of these words they learned lately as fit naturally, in whatever form is right: ${JSON.stringify(words)}
+Keep mostly to grammar they know: ${reached}.
+Return ONLY this JSON, no markdown:
+{"story":"<Croatian title of the whole story>","storyEn":"<English>","title":"<Croatian title of this part>","titleEn":"<English>","text":"<the part>","translation":"<full English translation>","summary":"<English summary of the WHOLE story so far including this part, max 90 words, with names and open questions>","glossary":[["<dictionary form>","<English>"]],"questions":[{"q":"<question in Croatian>","qEn":"<in English>","o":["<4 options in Croatian>"],"oEn":["<the same options in English>"],"a":<index of the right one>,"e":"<short English explanation>"}]}
+Give 6-8 glossary words and exactly 3 questions.`;
+  let err = null;
+  for(let t = 0; t < 2; t++){
+    try{
+      const j = parseJSON(await ask(STYLE_RULES + "You write graded stories for a Croatian course. Perfect, natural everyday Croatian.", [{ role:"user", content: prompt }], 5000));
+      if(!j || !j.text || !j.summary) throw new Error("BADJSON");
+      const p = { d: day, title: String(j.title || ""), titleEn: String(j.titleEn || ""), text: String(j.text), translation: String(j.translation || ""), glossary: Array.isArray(j.glossary) ? j.glossary : [],
+        questions: (Array.isArray(j.questions) ? j.questions : []).filter(q => q && q.q && Array.isArray(q.o) && q.o.length > 1 && q.o[q.a] != null), at: Date.now() };
+      const txt = new Set(spWords(p.text).map(norm));
+      p.mine = words.filter(w => [...cardForms(w)].some(f => txt.has(f))).slice(0, 12);
+      if(cont){ cont.parts.push(p); cont.sum = String(j.summary).slice(0, 900); cont.at = Date.now(); }
+      else S.story = { t: String(j.story || p.title), te: String(j.storyEn || p.titleEn), sum: String(j.summary).slice(0, 900), parts: [p], at: Date.now() };
+      S.story.parts.slice(0, -2).forEach(x => delete x.gloss);
+      addXP(8); err = null; break;
+    }catch(e){ err = e; }
+  }
+  STORY_BUSY = false;
+  if(CUR !== "citanje") return;
+  if(err){ vRead(); const o = $("#rout"); if(o) o.innerHTML = /BADJSON|JSON/.test(String(err.message) + err.name) ? `<div class="err">The story came out garbled. Tap the button to try again.</div>` : apiError(err); return; }
+  storyOpen(S.story.parts.length - 1);
 }
 function setLevelR(k){ S.level=k; save(); vRead(); }
 
@@ -8563,7 +8899,7 @@ function paintRead(){
   const body = String(RD.text||"").split(/\n+/).map(p=>"<p>"+markup(p)+"</p>").join("");
   out.innerHTML = `<div class="card" style="margin-top:14px">
       <div class="kicker">${esc(RD.topic||"")} · ${S.level}</div>
-      <div style="font-size:12px;color:var(--stone-dim);margin:-4px 0 8px">Saved — this stays here until you make a new one.</div>
+      <div style="font-size:12px;color:var(--stone-dim);margin:-4px 0 8px">${RD.story != null ? (RD.mine && RD.mine.length ? "Your words in this part: " + esc(RD.mine.join(", ")) : "The next part comes out at 7 AM Eastern.") : "Saved — this stays here until you make a new one."}</div>
       <h2 style="font-size:27px;margin-bottom:4px"><span class="ttl" onclick="toggleTitleEn()" title="Tap for English">${esc(RD.title||"")}</span> ${spk(RD.title||"")}</h2>
       <div id="ttl-en" class="ttl-en ${RD.showTitleEn ? "" : "hidden"}">${esc(RD.titleEn || "")}</div>
       <div style="font-size:12px;color:var(--stone-dim);margin:0 0 10px">Tap the title, or any word, for English.</div>
@@ -8938,15 +9274,23 @@ let FC = null;
 const TR = { from: "en", to: "hr", busy: 0, last: null, timer: null };
 function trMount(){
   if($("#trFab")) return;
-  document.body.insertAdjacentHTML("beforeend", `<button id="trFab" aria-label="Translate" title="Translate · Prevedi" onclick="trOpen()">🌐</button>
+  document.body.insertAdjacentHTML("beforeend", `<button id="trFab" aria-label="Translate or ask" title="Translate or ask · Prevedi ili pitaj" onclick="$('#trPanel').hidden ? trOpen() : trClose()">🌐</button>
     <div id="trPanel" hidden role="dialog" aria-label="Translate">
-      <div class="tr-top"><b>Translate</b> <span style="color:var(--stone-dim);font-size:13px">· Prevedi</span>
+      <div class="tr-top"><button class="chip" id="trTabT" aria-pressed="true" onclick="trMode('t')">🌐 Translate</button>
+        <button class="chip" id="trTabA" aria-pressed="false" onclick="trMode('a')">💬 Ask</button>
         <button class="linkbtn" style="margin-left:auto;font-size:20px" onclick="trClose()" aria-label="Close">×</button></div>
-      <div class="tr-dir"><span id="trFromL"></span><button class="btn ghost sm" onclick="trSwap()" aria-label="Swap">⇄</button><span id="trToL"></span></div>
+      <div id="trA"><div class="tr-dir"><span id="trFromL"></span><button class="btn ghost sm" onclick="trSwap()" aria-label="Swap">⇄</button><span id="trToL"></span></div>
       <textarea id="trIn" class="field" rows="3" placeholder="Type here…" autocomplete="off" spellcheck="false"></textarea>
       <div id="trOut"></div>
-      <div id="trHist"></div>
+      <div id="trHist"></div></div>
+      <div id="trB" hidden>
+        <div id="aqList"></div>
+        <textarea id="aqIn" class="field" rows="2" placeholder="Ask anything… e.g. when do I use svoj?" autocomplete="off"></textarea>
+        <div class="tr-row" style="margin-top:8px"><button class="btn sm" id="aqBtn" onclick="aqSend()">${dual("Ask","Pitaj")}</button>
+          <button class="btn ghost sm" onclick="aqClear()">New question</button></div>
+      </div>
     </div>`);
+  $("#aqIn").addEventListener("keydown", e => { if(e.key === "Enter" && !e.shiftKey){ e.preventDefault(); aqSend(); } });
   const i = $("#trIn");
   i.addEventListener("input", () => { clearTimeout(TR.timer); TR.timer = setTimeout(trGo, 650); });
   i.addEventListener("keydown", e => { if(e.key === "Enter" && !e.shiftKey){ e.preventDefault(); clearTimeout(TR.timer); trGo(); } });
@@ -8958,7 +9302,85 @@ function trLabels(){
 }
 function trOpen(){
   trMount(); const p = $("#trPanel"); p.hidden = false; trLabels(); trHistory();
-  setTimeout(() => $("#trIn").focus(), 30);
+  setTimeout(() => $(AQ.mode === "a" ? "#aqIn" : "#trIn").focus(), 30);
+}
+function trMode(m){
+  AQ.mode = m;
+  $("#trA").hidden = m !== "t"; $("#trB").hidden = m !== "a";
+  $("#trTabT").setAttribute("aria-pressed", m === "t"); $("#trTabA").setAttribute("aria-pressed", m === "a");
+  if(m === "a") aqPaint();
+}
+
+/* ---- 💬 Ask: any question, answered simply, with the unit that teaches it ---- */
+const AQ = { mode: "t", h: [], busy: false, n: 0 };
+function aqSystem(){
+  const strip = h => String(h).replace(/<[^>]+>/g, "");
+  return STYLE_RULES + `You are the friendly teacher inside a Croatian course app. Answer the learner's question in simple, everyday ENGLISH.
+HOW TO ANSWER:
+- Answer first, in one sentence. Then at most 2–4 short lines or examples. Keep it under 120 words. They dislike long answers.
+- Every Croatian example gets its English translation. Put Croatian words in **bold**.
+- When a word changes its ending: show basic form → changed form, say its gender (masculine, feminine or neuter), name the case and say in plain words why.
+- List genders in the order masculine, feminine, neuter.
+- nema ("there is no") always takes the genitive. nemam ("I don't have"): genitive for amounts and abstract things (Nemam vremena), but everyday accusative for one countable thing (Nemam auto).
+- Teach the everyday spoken form. If you aren't sure about something, say so instead of guessing.
+- If it's about grammar, end with one line: "Taught in Unit N." using the unit list below, and only a unit from that list. If no unit fits, leave that line out.
+- If the question isn't about Croatian, just answer it helpfully and briefly, without a unit.
+The learner is on Unit ${unitNo(firstOpen())}. Units and their steps:
+${UNITS.map(u => unitNo(u) + ". " + u.title + ": " + u.grammar.map(g => strip(g.h)).join("; ")).join("\n")}`;
+}
+function aqHTML(t){
+  return esc(t).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/\*\*/g, "").replace(/^\s*[-*•]\s+/gm, "• ").replace(/\n{2,}/g, "\n").replace(/\n/g, "<br>")
+    .replace(/\bUnit (\d+)(?:\s*\([^)<]*\))?/g, (m, n) => { const u = UNITS[n - 1]; return u ? `<button class="linkbtn" onclick="trClose();go('unit',${u.id})">Unit ${n} · ${esc(u.title)}</button>` : m; });
+}
+function aqPaint(){
+  const l = $("#aqList"); if(!l) return;
+  l.innerHTML = AQ.h.length ? AQ.h.map((m, i) => m.who === "me" ? `<div class="aq-q">${esc(m.t)}</div>`
+      : `<div class="aq-a">${m.err ? `<span style="color:var(--madder)">${esc(m.t)}</span>` : m.t ? aqHTML(m.t) : `<span class="spin"></span>`}
+         ${m.done && !m.err ? `<div class="tr-via" style="margin-top:6px;display:flex;gap:8px;justify-content:space-between;align-items:center"><span>free AI — can be wrong</span><button class="linkbtn" onclick="aqClaude(${i})">Ask Claude ↗</button></div>` : ""}</div>`).join("")
+    : `<p style="font-size:14px;color:var(--stone-dim);margin:4px 0 10px">Grammar, a word, what's on this page, or anything else. You'll get a short answer and the unit that teaches it.</p>`;
+  const p = $("#trPanel"); if(p && AQ.h.length) p.scrollTop = p.scrollHeight;
+}
+function aqClear(){ AQ.h = []; AQ.n++; AQ.busy = false; aqPaint(); const i = $("#aqIn"); i.value = ""; i.focus(); }
+function aqSend(){ const i = $("#aqIn"), t = i.value.trim(); if(!t || AQ.busy) return; i.value = ""; aqAsk(t); }
+async function aqAsk(show, full){
+  if(AQ.busy) return;
+  const my = ++AQ.n; AQ.busy = true;
+  const seen = (($("#main .view") || {}).innerText || "").replace(/\s+/g, " ").slice(0, 900);
+  AQ.h.push({ who:"me", t: show, p: full || show }); const a = { who:"bot", t:"" }; AQ.h.push(a); aqPaint();
+  const msgs = AQ.h.slice(0, -1).filter(m => m.t && !m.err).slice(-7).map(m => ({ role: m.who === "me" ? "user" : "assistant", content: m.p || m.t }));
+  while(msgs.length && msgs[0].role !== "user") msgs.shift();
+  msgs[msgs.length - 1].content += `\n\n[On their screen right now — use it only if the question is about it: ${seen}]`;
+  try{
+    const t = await aqStream(aqSystem(), msgs, x => { if(my === AQ.n){ a.t = x; aqPaint(); } });
+    a.t = t; a.done = true;
+  }catch(e){ a.err = true; a.t = "Couldn't answer right now. Try again in a moment."; }
+  if(my === AQ.n){ AQ.busy = false; aqPaint(); }
+}
+async function aqStream(system, messages, onText){
+  if(GKEY) return ask(system, messages, 900);
+  const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), AI_TIMEOUT);
+  try{
+    const r = await fetch(PROXY, { method:"POST", headers:{ "Content-Type":"application/json" }, signal: ctrl.signal,
+      body: JSON.stringify({ system, messages, maxTokens: 900, stream: true }) });
+    if(!r.ok || !r.body) throw new Error("HTTP " + r.status);
+    const rd = r.body.getReader(), dec = new TextDecoder(); let t = "";
+    for(;;){ const { done, value } = await rd.read(); if(done) break; t += dec.decode(value, { stream: true }); if(t.trim()) onText(t.trim()); }
+    if(!t.trim()) throw new Error("Empty reply.");
+    return t.trim();
+  }finally{ clearTimeout(timer); }
+}
+// 💡 Why? under a translation
+function trWhy(){
+  const x = TR.last; if(!x) return;
+  trMode("a"); AQ.h = [];
+  aqAsk(`Why is it “${x.hr}”?`, `Croatian: "${x.hr}"\nEnglish: "${x.en}"\nBreak the Croatian down for me: go through the words that matter, one short line each. For every word that changed from its dictionary form, show basic form → form here, its gender if it's a noun, and why it changed. Skip words that didn't change unless they're tricky. Then name the unit or units that teach it.`);
+}
+// opens the question in the person's own Claude account — the app never uses anyone's Claude
+function aqClaude(i){
+  const q = AQ.h[i - 1]; if(!q) return;
+  const t = "I'm learning Croatian. Explain simply and briefly, with examples. " + (q.p || q.t);
+  try{ navigator.clipboard.writeText(t).catch(() => {}); }catch(e){}
+  window.open("https://claude.ai/new?q=" + encodeURIComponent(t), "_blank", "noopener");
 }
 function trClose(){ const p = $("#trPanel"); if(p) p.hidden = true; }
 function trSwap(){
@@ -8999,6 +9421,7 @@ async function trGo(){
   out.innerHTML = `<div class="tr-res">${esc(res.text)} ${TR.to === "hr" ? spk(res.text) : spk(text)}</div>
     ${alts ? `<div class="tr-alts">${alts}</div>` : ""}
     <div class="tr-row">
+      <button class="btn ghost sm" onclick="trWhy()">💡 ${dual("Why?","Zašto?")}</button>
       ${short ? `<button class="save" id="trStar" aria-pressed="false" onclick="trStar()">☆</button><span id="trStarL" style="font-size:12.5px;color:var(--stone-dim)">add to your flashcards</span>` : ""}
       <span class="tr-via">${via === "google" ? (res.cached ? "Google Translate · saved" : "Google Translate") : "⚠ AI backup — Google didn't answer"}</span>
     </div>`;
@@ -9758,6 +10181,18 @@ function mergeState(a, b){
     delete out.removed[k];
   });
 
+  out.mis = Object.assign({}, b.mis || {}, a.mis || {});       // finished missions
+  if(a.story || b.story) out.story = ((a.story || {}).at || 0) >= ((b.story || {}).at || 0) ? a.story : b.story;
+  if(a.sp || b.sp){                                            // speaking: best try per sentence
+    const x = a.sp || {}, y = b.sp || {}, m = { d: {}, again: x.again || y.again || [] };
+    new Set([...Object.keys(x.d || {}), ...Object.keys(y.d || {})]).forEach(k => {
+      const p = (x.d || {})[k], q = (y.d || {})[k];
+      if(!p || !q){ m.d[k] = p || q; return; }
+      const keep = Object.keys(q.r || {}).length > Object.keys(p.r || {}).length ? q : p, r = Object.assign({}, q.r);
+      Object.entries(p.r || {}).forEach(([w, v]) => r[w] = Math.max(r[w] || 0, v));
+      m.d[k] = { q: keep.q, r }; });
+    out.sp = m;
+  }
   out.gex = {};                                              // 🎲 examples from both devices
   keys("gex").forEach(k => {
     const m = new Map(); [...((b.gex || {})[k] || []), ...((a.gex || {})[k] || [])].forEach(e => e && e.hr && m.set(e.hr, e));
