@@ -709,7 +709,7 @@ html,body{max-width:100%;overflow-x:hidden}
    Standard Croatian only: ijekavian, Croatian lexicon.
    ============================================================ */
 
-const VERSION = "10.46";
+const VERSION = "10.47";
 
 /* ============================================================
    CONFIG — fill these in after creating your Supabase project.
@@ -5179,17 +5179,6 @@ NON-NEGOTIABLE LANGUAGE RULES:
 - Currency in Croatia is the euro (€).
 `;
 
-async function askClaude(system, messages){
-  const res = await fetch("https://api.anthropic.com/v1/messages", {
-    method:"POST",
-    headers:{"Content-Type":"application/json"},
-    body: JSON.stringify({ model:"claude-sonnet-4-6", max_tokens: 1000, system, messages })
-  });
-  if(!res.ok) throw new Error("HTTP " + res.status);
-  const data = await res.json();
-  return (data.content||[]).map(b => b.type === "text" ? b.text : "").join("\n").trim();
-}
-
 async function askGemini(system, messages, maxTokens, key, model){
   const body = {
     system_instruction: { parts:[{ text: system }] },
@@ -5272,22 +5261,48 @@ async function probe(live){
 
 const AI_TIMEOUT = 45000;
 
+/* One dropped connection (weak signal, phone locked, switching apps) is normal on a phone:
+   wait until you're back on the page, then try once more before saying anything. */
+const backOnPage = () => new Promise(ok => {
+  const t = () => setTimeout(ok, 1200);
+  if(!document.hidden) return t();
+  const f = () => { if(!document.hidden){ document.removeEventListener("visibilitychange", f); t(); } };
+  document.addEventListener("visibilitychange", f);
+});
+async function aiFetch(body, ctrl){
+  const go = () => fetch(PROXY, { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify(body), signal: ctrl.signal });
+  try{ return await go(); }
+  catch(e){ if(e && e.name === "AbortError") throw new Error("TIMEOUT"); }
+  await backOnPage();
+  try{ return await go(); }
+  catch(e){ throw new Error(e && e.name === "AbortError" ? "TIMEOUT" : "DROPPED"); }
+}
+/* For long answers (stories, readings): the text arrives as it's written, so the phone
+   never sits on a silent connection and hangs up. The clock restarts with every piece. */
+async function askLong(system, messages, maxTokens, onText){
+  if(GKEY) return askGemini(system, messages, maxTokens);
+  const ctrl = new AbortController();
+  let timer; const tick = () => { clearTimeout(timer); timer = setTimeout(() => ctrl.abort(), 60000); };
+  tick();
+  try{
+    const r = await aiFetch({ system, messages, maxTokens: maxTokens || 2048, stream: true }, ctrl);
+    if(!r.ok){ let d = null; try{ d = await r.json(); }catch(e){}
+      throw new Error((d && d.error) || (r.status === 404 ? "NOPROXY:404" : "HTTP " + r.status)); }
+    const rd = r.body.getReader(), dec = new TextDecoder(); let t = "";
+    try{ for(;;){ const { done, value } = await rd.read(); if(done) break; tick(); t += dec.decode(value, { stream: true }); if(onText && t.trim()) onText(t.trim()); } }
+    catch(e){ throw new Error(e && e.name === "AbortError" ? "TIMEOUT" : "DROPPED"); }
+    if(!t.trim()) throw new Error("Empty reply.");
+    PROXY_OK = true;
+    return t.trim();
+  }finally{ clearTimeout(timer); }
+}
+
 async function askProxy(system, messages, maxTokens, cache){
   let res;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), AI_TIMEOUT);
-  try{
-    res = await fetch(PROXY, {
-      method:"POST",
-      headers:{ "Content-Type":"application/json" },
-      body: JSON.stringify(Object.assign({ system, messages, maxTokens: maxTokens || 2048 }, cache ? { cache } : {})),
-      signal: ctrl.signal
-    });
-  }catch(e){
-    clearTimeout(timer);
-    if(e && e.name === "AbortError") throw new Error("TIMEOUT");
-    throw new Error("NOPROXY");                     // offline, or opened as a local file
-  }finally{ clearTimeout(timer); }
+  try{ res = await aiFetch(Object.assign({ system, messages, maxTokens: maxTokens || 2048 }, cache ? { cache } : {}), ctrl); }
+  finally{ clearTimeout(timer); }
 
   if(res.status === 404){ throw new Error("NOPROXY:404"); }
 
@@ -5391,18 +5406,8 @@ async function askProxyStream(system, messages, onText, maxTokens){
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), AI_TIMEOUT);
   let res;
-  try{
-    res = await fetch(PROXY, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ system, messages, maxTokens: maxTokens || 2048, stream: true }),
-      signal: ctrl.signal
-    });
-  }catch(e){
-    clearTimeout(timer);
-    if(e && e.name === "AbortError") throw new Error("TIMEOUT");
-    throw new Error("NOPROXY");
-  }
+  try{ res = await aiFetch({ system, messages, maxTokens: maxTokens || 2048, stream: true }, ctrl); }
+  catch(e){ clearTimeout(timer); throw e; }
 
   if(res.status === 404 || res.status === 405){ clearTimeout(timer); throw new Error("NOSTREAM"); }
   if(!res.ok){
@@ -5437,16 +5442,7 @@ async function askProxyStream(system, messages, onText, maxTokens){
 // cache: a name for a question whose answer never changes (like a word's meaning) — the server keeps the answer
 async function ask(system, messages, maxTokens, cache){
   if(GKEY) return askGemini(system, messages, maxTokens);   // personal key wins, for local dev
-  if(PROXY_OK !== false){
-    try{ return await askProxy(system, messages, maxTokens, cache); }
-    catch(e){
-      // Only fall through to Claude if nothing answered at all. If the function
-      // replied with an error, surface that error — masking it hides the cause.
-      if(String(e.message).indexOf("NOPROXY") === 0){ PROXY_OK = false; }
-      else throw e;
-    }
-  }
-  return askClaude(system, messages);
+  return askProxy(system, messages, maxTokens, cache);      // always ask: an earlier hiccup says nothing about now
 }
 function parseJSON(txt){
   let t = String(txt).replace(/```json/gi,"").replace(/```/g,"").trim();
@@ -5457,6 +5453,8 @@ function parseJSON(txt){
 }
 function apiError(e){
   const m = String((e && e.message) || "");
+  if(m === "DROPPED") return `<div class="err"><b>The connection dropped.</b> Check your signal and try again. Nothing you've done is lost.</div>`;
+  if(m === "TIMEOUT") return `<div class="err"><b>The AI took too long.</b> Try again in a moment.</div>`;
   if(/^KEY_INVALID/.test(m))  return `<div class="err"><b>API key is not valid.</b> Google rejected the key itself. In Cloudflare, re-paste <code>GEMINI_API_KEY</code> — watch for a trailing space or a key you've since deleted in AI Studio — then <b>Trigger deploy</b>.</div>`;
   if(/^KEY_EXPIRED/.test(m))  return `<div class="err"><b>API key has expired.</b> Make a fresh one in Google AI Studio, update the Netlify variable, and redeploy.</div>`;
   if(/^API_DISABLED/.test(m)) return `<div class="err"><b>API is not enabled.</b> The Generative Language API isn't enabled for this key's project. Enable it in Google Cloud, wait a minute, then try again.</div>`;
@@ -8836,7 +8834,8 @@ Give 6-8 glossary words and exactly 3 questions.`;
   let err = null;
   for(let t = 0; t < 2; t++){
     try{
-      const j = parseJSON(await ask(STYLE_RULES + "You write graded stories for a Croatian course. Perfect, natural everyday Croatian.", [{ role:"user", content: prompt }], 5000));
+      if(t) await backOnPage();
+      const j = parseJSON(await askLong(STYLE_RULES + "You write graded stories for a Croatian course. Perfect, natural everyday Croatian.", [{ role:"user", content: prompt }], 5000));
       if(!j || !j.text || !j.summary) throw new Error("BADJSON");
       const p = { d: day, title: String(j.title || ""), titleEn: String(j.titleEn || ""), text: String(j.text), translation: String(j.translation || ""), glossary: Array.isArray(j.glossary) ? j.glossary : [],
         questions: (Array.isArray(j.questions) ? j.questions : []).filter(q => q && q.q && Array.isArray(q.o) && q.o.length > 1 && q.o[q.a] != null), at: Date.now() };
@@ -8859,7 +8858,7 @@ async function genRead(topic, retried){
   const out = $("#rout");
   out.innerHTML = `<div class="card" style="margin-top:14px"><span class="spin"></span> Writing a text about “${esc(topic)}”…</div>`;
   try{
-    const txt = await ask(STYLE_RULES + "You write graded reading texts for a Croatian course. Use everyday spoken vocabulary (avion, aerodrom, dućan), never bureaucratic forms.",
+    const txt = await askLong(STYLE_RULES + "You write graded reading texts for a Croatian course. Use everyday spoken vocabulary (avion, aerodrom, dućan), never bureaucratic forms.",
       [{role:"user", content:`Topic: ${topic}. Level: CEFR ${S.level}.
 Write a short original text in standard Croatian: ${S.level==="A1"?"60-90":S.level==="A2"?"110-150":"170-220"} words. Natural, warm, specific, with real Croatian detail. Present tense dominant at A1.
 Then: a glossary of the 10-14 hardest words (give the DICTIONARY form plus the English), and 4 comprehension questions in Croatian with 4 options each.
@@ -8875,7 +8874,7 @@ Return ONLY this JSON, no markdown:
     paintRead(); addXP(8);
   }catch(e){
     const m = String((e && e.message) || "");
-    if(!retried && /BUSY|overload|\b503\b|CUTOFF|EMPTY|BADJSON/i.test(m)){
+    if(!retried && /BUSY|overload|\b503\b|CUTOFF|EMPTY|BADJSON|DROPPED/i.test(m)){
       out.innerHTML = `<div class="card" style="margin-top:14px"><span class="spin"></span> Gemini hiccupped — trying once more…</div>`;
       return setTimeout(() => genRead(topic, true), 2500);
     }
@@ -9351,23 +9350,10 @@ async function aqAsk(show, full){
   while(msgs.length && msgs[0].role !== "user") msgs.shift();
   msgs[msgs.length - 1].content += `\n\n[On their screen right now — use it only if the question is about it: ${seen}]`;
   try{
-    const t = await aqStream(aqSystem(), msgs, x => { if(my === AQ.n){ a.t = x; aqPaint(); } });
+    const t = await askLong(aqSystem(), msgs, 900, x => { if(my === AQ.n){ a.t = x; aqPaint(); } });
     a.t = t; a.done = true;
   }catch(e){ a.err = true; a.t = "Couldn't answer right now. Try again in a moment."; }
   if(my === AQ.n){ AQ.busy = false; aqPaint(); }
-}
-async function aqStream(system, messages, onText){
-  if(GKEY) return ask(system, messages, 900);
-  const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), AI_TIMEOUT);
-  try{
-    const r = await fetch(PROXY, { method:"POST", headers:{ "Content-Type":"application/json" }, signal: ctrl.signal,
-      body: JSON.stringify({ system, messages, maxTokens: 900, stream: true }) });
-    if(!r.ok || !r.body) throw new Error("HTTP " + r.status);
-    const rd = r.body.getReader(), dec = new TextDecoder(); let t = "";
-    for(;;){ const { done, value } = await rd.read(); if(done) break; t += dec.decode(value, { stream: true }); if(t.trim()) onText(t.trim()); }
-    if(!t.trim()) throw new Error("Empty reply.");
-    return t.trim();
-  }finally{ clearTimeout(timer); }
 }
 // 💡 Why? under a translation
 function trWhy(){
@@ -10901,7 +10887,7 @@ async function testConn(){
   try{
     const out = await ask("Odgovaraj isključivo na standardnom hrvatskom jeziku.",
       [{role:"user", content:"Pozdravi me u jednoj kratkoj rečenici."}], 256);
-    const via = GKEY ? "your own key" : PROXY_OK ? "the server" : "Claude";
+    const via = GKEY ? "your own key" : PROXY_OK ? "the server" : "not reached yet";
     msg.innerHTML = `<div class="verdict ok"><b style="color:var(--olive)">Working</b> — via: ${via}.<br>„${esc(out.slice(0,140))}"</div>`;
     paintGear();
   }catch(e){ msg.innerHTML = apiError(e); }
