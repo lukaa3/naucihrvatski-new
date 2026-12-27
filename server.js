@@ -889,6 +889,42 @@ async function runSchedule(env, t){
 
 
 /* ============================================================
+   Translate box — Google Translate's free endpoint (the one its own
+   web page uses). Every answer is kept for 90 days, so a word you've
+   looked up before never asks Google again. If Google says no, the
+   app falls back to its AI and says so.
+   ============================================================ */
+async function handleTranslate(request, env, ctx){
+  if(!originOk(request, env)) return json(403, { error: "Forbidden" });
+  const ip = request.headers.get("cf-connecting-ip") || "unknown";
+  const limited = rateLimit(ip);
+  if(limited) return json(429, { error: limited });
+  let body; try{ body = await request.json(); }catch(e){ return json(400, { error:"Bad JSON" }); }
+  const text = String(body.text || "").trim().slice(0, 1500);
+  const from = body.from === "hr" ? "hr" : body.from === "en" ? "en" : "auto";
+  const to = body.to === "en" ? "en" : "hr";
+  if(!text) return json(400, { error:"No text" });
+  const key = "tr:" + hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(from + ">" + to + ":" + text.toLowerCase())));
+  if(env.PUSH){
+    const hit = await env.PUSH.get(key, "json").catch(() => null);
+    if(hit && hit.text) return json(200, Object.assign(hit, { cached: true }));
+  }
+  const u = "https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&dt=bd&dj=1&sl=" + from + "&tl=" + to + "&q=" + encodeURIComponent(text);
+  let r;
+  try{ r = await withTimeout(fetch(u, { headers:{ "User-Agent":"Mozilla/5.0" } }), 8000); }
+  catch(e){ return json(502, { error:"Google didn't answer" }); }
+  if(!r.ok){ console.warn("translate google", r.status); return json(502, { error:"Google said " + r.status }); }
+  let j; try{ j = await r.json(); }catch(e){ return json(502, { error:"Google sent something odd" }); }
+  const out = (j.sentences || []).map(x => x.trans || "").join("").trim();
+  if(!out) return json(502, { error:"Google sent nothing" });
+  // other meanings for a single word (Google's dictionary box), e.g. noun: kava, kafa
+  const alts = (j.dict || []).slice(0, 3).map(d => ({ pos: d.pos || "", terms: (d.terms || []).slice(0, 5) })).filter(d => d.terms.length);
+  const res = { text: out, from: j.src || from, to, alts, via: "google" };
+  if(env.PUSH && ctx && ctx.waitUntil) ctx.waitUntil(env.PUSH.put(key, JSON.stringify(res), { expirationTtl: 90 * 86400 }).catch(() => {}));
+  return json(200, res);
+}
+
+/* ============================================================
    Entry point. Anything that isn't /api/chat is served as a
    static file straight from the site.
    ============================================================ */
@@ -900,6 +936,13 @@ export default {
       if(request.method === "OPTIONS") return new Response(null, { status: 204 });
       try{ return await handleTts(request, env, ctx); }
       catch(e){ console.error("tts route:", e && e.message); return json(500, { error:"TTS error" }); }
+    }
+
+    if(url.pathname === "/api/translate"){
+      if(request.method === "OPTIONS") return new Response(null, { status: 204 });
+      if(request.method !== "POST") return json(405, { error: "Method not allowed" });
+      try{ return await handleTranslate(request, env, ctx); }
+      catch(e){ console.error("translate route:", e && e.message); return json(500, { error:"Translate error" }); }
     }
 
     if(url.pathname === "/api/chat"){

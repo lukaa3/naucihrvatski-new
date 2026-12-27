@@ -506,6 +506,20 @@ details.card > summary::-webkit-details-marker{display:none}
 .gex{margin-top:14px}.gex-s{font-family:var(--display);font-size:19px;line-height:1.4;margin:6px 0 4px}.gex-s b{color:var(--brass)}
 .gex-en{color:var(--stone-dim);font-style:italic;font-size:14px;margin:2px 0 6px}.gex-en summary{cursor:pointer;font-style:normal;font-size:13px}
 .gex-n{font-size:14px;margin:4px 0}
+#trFab{position:fixed;right:16px;bottom:calc(18px + env(safe-area-inset-bottom,0px));z-index:55;width:50px;height:50px;border-radius:50%;border:1px solid var(--line-2);background:var(--ink-2,#132036);font-size:24px;box-shadow:0 6px 20px rgba(0,0,0,.35);cursor:pointer}
+#trPanel{position:fixed;right:12px;bottom:78px;z-index:56;width:min(380px,calc(100vw - 24px));max-height:min(560px,calc(100vh - 110px));overflow:auto;background:var(--ink-2,#132036);border:1px solid var(--line-2);border-radius:16px;padding:12px 14px;box-shadow:0 12px 40px rgba(0,0,0,.5)}
+.tr-top{display:flex;align-items:center;gap:6px;margin-bottom:6px}
+.tr-dir{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:14px}
+.tr-dir span{flex:1}.tr-dir span:last-child{text-align:right}
+#trIn{width:100%;font-size:17px;font-family:var(--body);resize:vertical;box-sizing:border-box}
+.tr-res{font-family:var(--display);font-size:21px;line-height:1.35;margin:10px 0 4px}
+.tr-alts{margin:2px 0 6px}.tr-alt{font-size:13.5px;margin:2px 0}.tr-alt span{color:var(--stone-dim);font-family:var(--mono);font-size:11px;margin-right:4px}
+.tr-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.tr-via{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--stone-dim)}
+.tr-wait{padding:12px 0}
+.tr-h{display:flex;justify-content:space-between;gap:10px;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);padding:7px 2px;color:inherit;font-size:14px;cursor:pointer}
+.tr-h span:last-child{color:var(--stone-dim)}
+@media print{#trFab,#trPanel{display:none}}
+.view{padding-bottom:76px}
 .cex{margin:12px auto 0;max-width:420px;padding:10px 14px;border-top:1px dashed var(--line-2);text-align:center}
 .cex-hr{font-family:var(--display);font-size:18px;line-height:1.35}.cex-hr b{color:var(--brass)}
 .cex-en{color:var(--stone-dim);font-style:italic;font-size:14px;margin-top:3px}
@@ -681,7 +695,7 @@ html,body{max-width:100%;overflow-x:hidden}
    Standard Croatian only: ijekavian, Croatian lexicon.
    ============================================================ */
 
-const VERSION = "10.44";
+const VERSION = "10.45";
 
 /* ============================================================
    CONFIG — fill these in after creating your Supabase project.
@@ -5479,6 +5493,7 @@ const TAB_OF = { unit:"gramatika", step:"gramatika", unitall:"gramatika", skill:
 const tabOf = r => TAB_OF[r] || r;
 const LAST = {};
 function paintNav(){
+  try{ trMount(); }catch(e){}
   $("#nav").innerHTML = VIEWS.map(v=>
     `<button aria-current="${tabOf(CUR)===v.k}" onclick="navTo('${v.k}')"><span class="hr">${v.hr}</span><span class="en">${v.en}</span></button>`
   ).join("");
@@ -8915,6 +8930,105 @@ function packQuiz(k){
    KARTICE — Leitner flashcards
    ============================================================ */
 let FC = null;
+/* ============================================================
+   🌐 TRANSLATE — a little Google Translate that opens over any page,
+   so you don't have to leave the app. Google first; if Google doesn't
+   answer, the app's AI translates instead, and it says so.
+   ============================================================ */
+const TR = { from: "en", to: "hr", busy: 0, last: null, timer: null };
+function trMount(){
+  if($("#trFab")) return;
+  document.body.insertAdjacentHTML("beforeend", `<button id="trFab" aria-label="Translate" title="Translate · Prevedi" onclick="trOpen()">🌐</button>
+    <div id="trPanel" hidden role="dialog" aria-label="Translate">
+      <div class="tr-top"><b>Translate</b> <span style="color:var(--stone-dim);font-size:13px">· Prevedi</span>
+        <button class="linkbtn" style="margin-left:auto;font-size:20px" onclick="trClose()" aria-label="Close">×</button></div>
+      <div class="tr-dir"><span id="trFromL"></span><button class="btn ghost sm" onclick="trSwap()" aria-label="Swap">⇄</button><span id="trToL"></span></div>
+      <textarea id="trIn" class="field" rows="3" placeholder="Type here…" autocomplete="off" spellcheck="false"></textarea>
+      <div id="trOut"></div>
+      <div id="trHist"></div>
+    </div>`);
+  const i = $("#trIn");
+  i.addEventListener("input", () => { clearTimeout(TR.timer); TR.timer = setTimeout(trGo, 650); });
+  i.addEventListener("keydown", e => { if(e.key === "Enter" && !e.shiftKey){ e.preventDefault(); clearTimeout(TR.timer); trGo(); } });
+}
+function trLabels(){
+  const L = { en: "English", hr: "Croatian" };
+  $("#trFromL").textContent = L[TR.from]; $("#trToL").textContent = L[TR.to];
+  $("#trIn").placeholder = TR.from === "en" ? "Type English…" : "Upiši hrvatski…";
+}
+function trOpen(){
+  trMount(); const p = $("#trPanel"); p.hidden = false; trLabels(); trHistory();
+  setTimeout(() => $("#trIn").focus(), 30);
+}
+function trClose(){ const p = $("#trPanel"); if(p) p.hidden = true; }
+function trSwap(){
+  [TR.from, TR.to] = [TR.to, TR.from]; trLabels();
+  const i = $("#trIn");
+  if(TR.last && TR.last.out){ i.value = TR.last.out; }           // like Google: swap brings the answer over
+  trGo();
+}
+async function trGo(){
+  const i = $("#trIn"), out = $("#trOut"); if(!i || !out) return;
+  let text = i.value.trim();
+  if(!text){ out.innerHTML = ""; return; }
+  // typed Croatian letters while set to English → flip it for you
+  if(TR.from === "en" && /[čćšžđ]/i.test(text)){ TR.from = "hr"; TR.to = "en"; trLabels(); }
+  const my = ++TR.busy;
+  out.innerHTML = `<div class="tr-wait"><span class="spin"></span></div>`;
+  let res = null, via = "google";
+  try{
+    const r = await Promise.race([fetch("/api/translate", { method:"POST", headers:{ "Content-Type":"application/json" },
+      body: JSON.stringify({ text, from: TR.from, to: TR.to }) }), new Promise((_, no) => setTimeout(() => no(new Error("slow")), 9000))]);
+    if(r.ok) res = await r.json();
+  }catch(e){}
+  if(my !== TR.busy) return;
+  if(!res || !res.text){
+    via = "ai";
+    try{
+      const t = await ask(STYLE_RULES + "You are a translator between English and Croatian. Standard everyday Croatian, perfect č ć š ž đ.",
+        [{ role:"user", content:`Translate this from ${TR.from === "en" ? "English to Croatian" : "Croatian to English"}. Reply with ONLY the translation, nothing else:\n${text}` }], 400);
+      res = { text: String(t || "").trim().replace(/^["“]|["”]$/g, ""), alts: [] };
+    }catch(e){ res = null; }
+    if(my !== TR.busy) return;
+  }
+  if(!res || !res.text){ out.innerHTML = `<p class="tr-via" style="color:var(--madder)">Couldn't translate right now. Try again in a moment.</p>`; return; }
+  const hrSide = TR.to === "hr" ? res.text : text, enSide = TR.to === "hr" ? text : res.text;
+  TR.last = { in: text, out: res.text, hr: hrSide, en: enSide, via };
+  const short = hrSide.split(/\s+/).length <= 3 && enSide.split(/\s+/).length <= 6;
+  const alts = (res.alts || []).map(d => `<div class="tr-alt"><span>${esc(d.pos)}</span> ${d.terms.map(esc).join(", ")}</div>`).join("");
+  out.innerHTML = `<div class="tr-res">${esc(res.text)} ${TR.to === "hr" ? spk(res.text) : spk(text)}</div>
+    ${alts ? `<div class="tr-alts">${alts}</div>` : ""}
+    <div class="tr-row">
+      ${short ? `<button class="save" id="trStar" aria-pressed="false" onclick="trStar()">☆</button><span id="trStarL" style="font-size:12.5px;color:var(--stone-dim)">add to your flashcards</span>` : ""}
+      <span class="tr-via">${via === "google" ? (res.cached ? "Google Translate · saved" : "Google Translate") : "⚠ AI backup — Google didn't answer"}</span>
+    </div>`;
+  S.trh = [{ i: text, o: res.text, f: TR.from }].concat((S.trh || []).filter(x => x.i.toLowerCase() !== text.toLowerCase())).slice(0, 12);
+  save(); trHistory();
+}
+function trHistory(){
+  const h = $("#trHist"); if(!h) return;
+  const list = (S.trh || []).slice(TR.last ? 1 : 0, 8);
+  h.innerHTML = list.length ? `<div class="kicker" style="margin-top:12px">recent</div>` + list.map((x, n) =>
+    `<button class="tr-h" onclick="trUse(${n + (TR.last ? 1 : 0)})"><span>${esc(x.i)}</span><span>${esc(x.o)}</span></button>`).join("") : "";
+}
+function trUse(n){
+  const x = (S.trh || [])[n]; if(!x) return;
+  TR.from = x.f; TR.to = x.f === "en" ? "hr" : "en"; trLabels();
+  $("#trIn").value = x.i; trGo();
+}
+async function trStar(){
+  const b = $("#trStar"), l = $("#trStarL"), x = TR.last; if(!b || !x || b.disabled) return;
+  if(b.getAttribute("aria-pressed") === "true") return;
+  b.disabled = true; l.innerHTML = `<span class="spin"></span> saving the basic form…`;
+  let info = null;
+  try{ info = (await Promise.race([wordInfoBatch([{ w: x.hr, en: x.en }]), new Promise((_, no) => setTimeout(() => no(new Error("slow")), 12000))]))[0]; }catch(e){}
+  S.cards = S.cards || {};
+  const H = info && info.base ? info.base : x.hr, E = (info && info.en) || x.en, k = cardKey(H, E);
+  if(!S.cards[k]) putCard(k, Object.assign({ custom:true, added:Date.now(), src:"Translate" }, info ? infoMeta(info) : {}));
+  save();
+  b.disabled = false; b.setAttribute("aria-pressed", "true"); b.textContent = "★";
+  l.innerHTML = `in your flashcards as “${esc(H)}”${gTag(S.cards[k])}`;
+}
 function addCardForm(){
   return `<div class="card" style="margin-bottom:14px">
     <div class="kicker">add your own word · dodaj riječ</div>
