@@ -40,17 +40,19 @@ const MAX_PER_DAY     = 400;
 // rather than stopping a determined attacker.
 const minute = new Map(), day = new Map();
 
-function rateLimit(ip){
+// Each part of the app has its own count, so translating can't use up the AI's turns (or the other way round).
+function rateLimit(ip, kind = "ai", perMin = MAX_PER_WINDOW, perDay = MAX_PER_DAY){
+  ip = kind + ":" + ip;
   const now = Date.now();
   const m = minute.get(ip) || { n:0, t:now };
   if(now - m.t > WINDOW_MS){ m.n = 0; m.t = now; }
   m.n++; minute.set(ip, m);
-  if(m.n > MAX_PER_WINDOW) return "Too fast. Wait a minute and try again.";
+  if(m.n > perMin) return "Too fast. Wait a minute and try again.";
 
   const d = day.get(ip) || { n:0, t:now };
   if(now - d.t > 86400000){ d.n = 0; d.t = now; }
   d.n++; day.set(ip, d);
-  if(d.n > MAX_PER_DAY) return "Daily limit for this site reached. Try again tomorrow.";
+  if(d.n > perDay) return "Daily limit for this site reached. Try again tomorrow.";
 
   if(minute.size > 5000) minute.clear();
   if(day.size > 5000) day.clear();
@@ -514,7 +516,7 @@ async function handleTts(request, env, ctx){
   }
 
   const ip = request.headers.get("cf-connecting-ip") || "unknown";
-  const limited = rateLimit(ip);
+  const limited = rateLimit(ip, "tts", 40, 800);
   if(limited) return json(429, { error: limited });
 
   // Streaming: the first words play while Google is still making the rest — one request,
@@ -900,7 +902,7 @@ const SPEAK_MAX_B64 = 900000;                       // about 20 seconds
 async function handleSpeak(request, env, ctx){
   if(!originOk(request, env)) return json(403, { error: "Forbidden" });
   const ip = request.headers.get("cf-connecting-ip") || "unknown";
-  const limited = rateLimit(ip);
+  const limited = rateLimit(ip, "speak");
   if(limited) return json(429, { error: limited });
   let body; try{ body = await request.json(); }catch(e){ return json(400, { error:"Bad JSON" }); }
   const audio = typeof body.audio === "string" ? body.audio : "";
@@ -996,7 +998,7 @@ Return ONLY JSON: {"words":[{"w":"<word>","s":2,"tip":""}],"overall":"<sentence>
 async function handleTranslate(request, env, ctx){
   if(!originOk(request, env)) return json(403, { error: "Forbidden" });
   const ip = request.headers.get("cf-connecting-ip") || "unknown";
-  const limited = rateLimit(ip);
+  const limited = rateLimit(ip, "tr", 60, 2000);
   if(limited) return json(429, { error: limited });
   let body; try{ body = await request.json(); }catch(e){ return json(400, { error:"Bad JSON" }); }
   const text = String(body.text || "").trim().slice(0, 1500);
@@ -1008,19 +1010,70 @@ async function handleTranslate(request, env, ctx){
     const hit = await env.PUSH.get(key, "json").catch(() => null);
     if(hit && hit.text) return json(200, Object.assign(hit, { cached: true }));
   }
-  const u = "https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&dt=bd&dj=1&sl=" + from + "&tl=" + to + "&q=" + encodeURIComponent(text);
-  let r;
-  try{ r = await withTimeout(fetch(u, { headers:{ "User-Agent":"Mozilla/5.0" } }), 8000); }
-  catch(e){ return json(502, { error:"Google didn't answer" }); }
-  if(!r.ok){ console.warn("translate google", r.status); return json(502, { error:"Google said " + r.status }); }
-  let j; try{ j = await r.json(); }catch(e){ return json(502, { error:"Google sent something odd" }); }
-  const out = (j.sentences || []).map(x => x.trans || "").join("").trim();
-  if(!out) return json(502, { error:"Google sent nothing" });
-  // other meanings for a single word (Google's dictionary box), e.g. noun: kava, kafa
-  const alts = (j.dict || []).slice(0, 3).map(d => ({ pos: d.pos || "", terms: (d.terms || []).slice(0, 5) })).filter(d => d.terms.length);
-  const res = { text: out, from: j.src || from, to, alts, via: "google" };
-  if(env.PUSH && ctx && ctx.waitUntil) ctx.waitUntil(env.PUSH.put(key, JSON.stringify(res), { expirationTtl: 90 * 86400 }).catch(() => {}));
+  // Google gets a 2.5 second head start. If it hasn't answered by then (or says no),
+  // the quickest free AI starts too, and whichever answers first wins.
+  const google = trGoogle(text, from, to);
+  const late = new Promise(ok => setTimeout(() => ok(null), 2500));
+  let res = await Promise.race([google, late]);
+  if(!res){
+    const ai = trAI(env, text, from, to);
+    res = await firstGood([google, ai]);
+  }
+  if(!res) return json(502, { error:"Nobody answered" });
+  if(res.via === "google" && env.PUSH && ctx && ctx.waitUntil) ctx.waitUntil(env.PUSH.put(key, JSON.stringify(res), { expirationTtl: 90 * 86400 }).catch(() => {}));
   return json(200, res);
+}
+// the first promise that gives a real answer; null when none does
+function firstGood(ps){
+  return new Promise(ok => { let left = ps.length; ps.forEach(p => p.then(v => { if(v) ok(v); else if(!--left) ok(null); }, () => { if(!--left) ok(null); })); });
+}
+// two Google addresses: if the first says no or is slow, the second is asked as well
+async function trGoogle(text, from, to){
+  const q = "&sl=" + from + "&tl=" + to + "&q=" + encodeURIComponent(text);
+  const get = async u => { const r = await withTimeout(fetch(u, { headers:{ "User-Agent":"Mozilla/5.0" } }), 6000);
+    if(!r.ok){ console.warn("translate google", new URL(u).hostname, r.status); throw new Error("status " + r.status); } return r.json(); };
+  const one = get("https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&dt=bd&dj=1" + q).then(j => {
+    const out = (j.sentences || []).map(x => x.trans || "").join("").trim();
+    // other meanings for a single word (Google's dictionary box), e.g. noun: kava, kafa
+    const alts = (j.dict || []).slice(0, 3).map(d => ({ pos: d.pos || "", terms: (d.terms || []).slice(0, 5) })).filter(d => d.terms.length);
+    return out ? { text: out, from: j.src || from, to, alts, via: "google" } : null;
+  }).catch(() => null);
+  const quick = await Promise.race([one, new Promise(ok => setTimeout(() => ok(null), 1100))]);
+  if(quick) return quick;
+  const two = get("https://clients5.google.com/translate_a/t?client=dict-chrome-ex" + q).then(j => {
+    const x = Array.isArray(j) ? j[0] : null, out = String(Array.isArray(x) ? x[0] : x || "").trim();
+    return out ? { text: out, from, to, alts: [], via: "google" } : null;
+  }).catch(() => null);
+  return firstGood([one, two]);
+}
+async function trAI(env, text, from, to){
+  const system = "You translate between English and Croatian. Use standard everyday spoken Croatian (ijekavian, Croatian words, never Serbian) with perfect č ć š ž đ. Translate meaning and tone, not word by word. Reply with ONLY the translation.";
+  const ask = (from === "hr" || to === "en" ? "Croatian to English:\n" : "English to Croatian:\n") + text;
+  const contents = [{ role:"user", parts:[{ text: ask }] }];
+  const waits = await chatWaits(env);
+  const clean = t => { t = String(t || "").trim().replace(/^["“„]|["”]$/g, "").trim(); return t ? { text: t, from, to, alts: [], via: "ai" } : null; };
+  const routes = [];
+  if(env.GROQ_API_KEY) routes.push({ kind:"groq", m: GROQ_CHAIN[0], id:"q:" + GROQ_CHAIN[0] });
+  if(env.GEMINI_API_KEY) ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite"].forEach(m => routes.push({ kind:"gemini", m, id:"g:" + m }));
+  if(env.AI) routes.push({ kind:"cf", m: CF_CHAIN[0], id:"c:" + CF_CHAIN[0] });
+  for(const r of routes){
+    if(waits[r.id] > Date.now()) continue;
+    try{
+      if(r.kind !== "gemini"){
+        const o = await withTimeout(askOther(env, r, system, contents, 1500, 0.2), 6000);
+        const c = clean(o.text); if(c) return c;
+        const w = chatWaitUntil(o.status, o.detail, o.retryAfter, Date.now()); if(w) waits[r.id] = w;
+        continue;
+      }
+      const res = await withTimeout(fetch(`https://generativelanguage.googleapis.com/v1beta/models/${r.m}:generateContent`, {
+        method:"POST", headers:{ "Content-Type":"application/json", "x-goog-api-key": env.GEMINI_API_KEY },
+        body: JSON.stringify({ system_instruction:{ parts:[{ text: system }] }, contents, generationConfig:{ maxOutputTokens: 1500 } }) }), 6000);
+      if(!res.ok){ const d = await res.text().catch(() => ""); const w = chatWaitUntil(res.status, d, res.headers.get("retry-after"), Date.now()); if(w) waits[r.id] = w; continue; }
+      const j = await res.json();
+      const c = clean((((((j.candidates || [])[0] || {}).content || {}).parts) || []).map(p => p.text || "").join("")); if(c) return c;
+    }catch(e){ console.warn("translate ai", r.id, e && e.message); }
+  }
+  return null;
 }
 
 /* ============================================================

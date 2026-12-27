@@ -709,7 +709,7 @@ html,body{max-width:100%;overflow-x:hidden}
    Standard Croatian only: ijekavian, Croatian lexicon.
    ============================================================ */
 
-const VERSION = "10.47";
+const VERSION = "10.48";
 
 /* ============================================================
    CONFIG — fill these in after creating your Supabase project.
@@ -9291,7 +9291,7 @@ function trMount(){
     </div>`);
   $("#aqIn").addEventListener("keydown", e => { if(e.key === "Enter" && !e.shiftKey){ e.preventDefault(); aqSend(); } });
   const i = $("#trIn");
-  i.addEventListener("input", () => { clearTimeout(TR.timer); TR.timer = setTimeout(trGo, 650); });
+  i.addEventListener("input", () => { clearTimeout(TR.timer); TR.timer = setTimeout(trGo, /\s\S+\s/.test(i.value) ? 900 : 650); });
   i.addEventListener("keydown", e => { if(e.key === "Enter" && !e.shiftKey){ e.preventDefault(); clearTimeout(TR.timer); trGo(); } });
 }
 function trLabels(){
@@ -9382,13 +9382,16 @@ async function trGo(){
   // typed Croatian letters while set to English → flip it for you
   if(TR.from === "en" && /[čćšžđ]/i.test(text)){ TR.from = "hr"; TR.to = "en"; trLabels(); }
   const my = ++TR.busy;
+  if(TR.ctrl) TR.ctrl.abort();                                    // you kept typing: forget the half-finished one
+  const ctrl = TR.ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 15000);
   out.innerHTML = `<div class="tr-wait"><span class="spin"></span></div>`;
   let res = null, via = "google";
   try{
-    const r = await Promise.race([fetch("/api/translate", { method:"POST", headers:{ "Content-Type":"application/json" },
-      body: JSON.stringify({ text, from: TR.from, to: TR.to }) }), new Promise((_, no) => setTimeout(() => no(new Error("slow")), 9000))]);
-    if(r.ok) res = await r.json();
+    const r = await fetch("/api/translate", { method:"POST", headers:{ "Content-Type":"application/json" }, signal: ctrl.signal,
+      body: JSON.stringify({ text, from: TR.from, to: TR.to }) });
+    if(r.ok){ res = await r.json(); if(res.via === "ai") via = "ai"; }
   }catch(e){}
+  clearTimeout(timer);
   if(my !== TR.busy) return;
   if(!res || !res.text){
     via = "ai";
