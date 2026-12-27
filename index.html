@@ -709,7 +709,7 @@ html,body{max-width:100%;overflow-x:hidden}
    Standard Croatian only: ijekavian, Croatian lexicon.
    ============================================================ */
 
-const VERSION = "10.48";
+const VERSION = "10.49";
 
 /* ============================================================
    CONFIG — fill these in after creating your Supabase project.
@@ -9375,6 +9375,40 @@ function trSwap(){
   if(TR.last && TR.last.out){ i.value = TR.last.out; }           // like Google: swap brings the answer over
   trGo();
 }
+/* Your phone asks Google itself first: Google often refuses our server, because it shares its
+   address with thousands of other sites. Every answer is kept on this device. */
+const TR_KEEP = "nauci-tr";
+function trSaved(k, v){
+  try{
+    const m = JSON.parse(localStorage.getItem(TR_KEEP) || "{}");
+    if(!v) return m[k] || null;
+    delete m[k]; m[k] = v; const ks = Object.keys(m); ks.slice(0, Math.max(0, ks.length - 300)).forEach(x => delete m[x]);
+    localStorage.setItem(TR_KEEP, JSON.stringify(m));
+  }catch(e){}
+  return null;
+}
+async function trDirect(text, from, to, signal){
+  const r = await fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&dt=bd&dj=1&sl=${from}&tl=${to}&q=${encodeURIComponent(text)}`, { signal, credentials: "omit", referrerPolicy: "no-referrer" });
+  if(!r.ok) throw new Error("google " + r.status);
+  const j = await r.json(), out = (j.sentences || []).map(x => x.trans || "").join("").trim();
+  if(!out) throw new Error("empty");
+  return { text: out, via: "google", alts: (j.dict || []).slice(0, 3).map(d => ({ pos: d.pos || "", terms: (d.terms || []).slice(0, 5) })).filter(d => d.terms.length) };
+}
+async function trServer(text, from, to, signal){
+  const r = await fetch("/api/translate", { method:"POST", headers:{ "Content-Type":"application/json" }, signal, body: JSON.stringify({ text, from, to }) });
+  if(!r.ok) throw new Error("server " + r.status);
+  const j = await r.json(); if(!j.text) throw new Error("empty"); return j;
+}
+// your phone's own line to Google; if that fails or takes over 1.8 seconds, our server joins in
+function trFetch(text, from, to, signal){
+  return new Promise((ok, no) => {
+    let dead = 0, started = false;
+    const fail = () => { if(++dead === 2) no(new Error("none")); };
+    const server = () => { if(started) return; started = true; trServer(text, from, to, signal).then(ok, fail); };
+    const t = setTimeout(server, 1800);
+    trDirect(text, from, to, signal).then(x => { clearTimeout(t); ok(x); }, () => { clearTimeout(t); server(); fail(); });
+  });
+}
 async function trGo(){
   const i = $("#trIn"), out = $("#trOut"); if(!i || !out) return;
   let text = i.value.trim();
@@ -9386,11 +9420,13 @@ async function trGo(){
   const ctrl = TR.ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 15000);
   out.innerHTML = `<div class="tr-wait"><span class="spin"></span></div>`;
   let res = null, via = "google";
-  try{
-    const r = await fetch("/api/translate", { method:"POST", headers:{ "Content-Type":"application/json" }, signal: ctrl.signal,
-      body: JSON.stringify({ text, from: TR.from, to: TR.to }) });
-    if(r.ok){ res = await r.json(); if(res.via === "ai") via = "ai"; }
+  const keep = TR.from + ">" + text.toLowerCase(), had = trSaved(keep);
+  if(had) res = Object.assign({}, had, { cached: true });
+  else try{
+    res = await trFetch(text, TR.from, TR.to, ctrl.signal);
+    if(res.via !== "ai" && my === TR.busy) trSaved(keep, { text: res.text, alts: res.alts || [], via: res.via });
   }catch(e){}
+  if(res && res.via) via = res.via;
   clearTimeout(timer);
   if(my !== TR.busy) return;
   if(!res || !res.text){
@@ -9412,7 +9448,7 @@ async function trGo(){
     <div class="tr-row">
       <button class="btn ghost sm" onclick="trWhy()">💡 ${dual("Why?","Zašto?")}</button>
       ${short ? `<button class="save" id="trStar" aria-pressed="false" onclick="trStar()">☆</button><span id="trStarL" style="font-size:12.5px;color:var(--stone-dim)">add to your flashcards</span>` : ""}
-      <span class="tr-via">${via === "google" ? (res.cached ? "Google Translate · saved" : "Google Translate") : "⚠ AI backup — Google didn't answer"}</span>
+      <span class="tr-via">${via !== "ai" ? (via === "deepl" ? "DeepL" : "Google Translate") + (res.cached ? " · saved" : "") : "⚠ AI backup — Google didn't answer"}</span>
     </div>`;
   S.trh = [{ i: text, o: res.text, f: TR.from }].concat((S.trh || []).filter(x => x.i.toLowerCase() !== text.toLowerCase())).slice(0, 12);
   save(); trHistory();

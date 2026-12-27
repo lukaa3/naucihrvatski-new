@@ -1015,12 +1015,13 @@ async function handleTranslate(request, env, ctx){
   const google = trGoogle(text, from, to);
   const late = new Promise(ok => setTimeout(() => ok(null), 2500));
   let res = await Promise.race([google, late]);
+  if(!res && env.DEEPL_API_KEY) res = await trDeepL(env, text, from, to);     // a real translator beats the AI
   if(!res){
     const ai = trAI(env, text, from, to);
     res = await firstGood([google, ai]);
   }
   if(!res) return json(502, { error:"Nobody answered" });
-  if(res.via === "google" && env.PUSH && ctx && ctx.waitUntil) ctx.waitUntil(env.PUSH.put(key, JSON.stringify(res), { expirationTtl: 90 * 86400 }).catch(() => {}));
+  if(res.via !== "ai" && env.PUSH && ctx && ctx.waitUntil) ctx.waitUntil(env.PUSH.put(key, JSON.stringify(res), { expirationTtl: 90 * 86400 }).catch(() => {}));
   return json(200, res);
 }
 // the first promise that gives a real answer; null when none does
@@ -1045,6 +1046,18 @@ async function trGoogle(text, from, to){
     return out ? { text: out, from, to, alts: [], via: "google" } : null;
   }).catch(() => null);
   return firstGood([one, two]);
+}
+// DeepL's official free plan (needs the DEEPL_API_KEY secret in Cloudflare)
+async function trDeepL(env, text, from, to){
+  try{
+    const key = env.DEEPL_API_KEY.trim(), b = { text: [text], target_lang: to === "en" ? "EN-US" : "HR" };
+    if(from !== "auto") b.source_lang = from.toUpperCase();
+    const r = await withTimeout(fetch(`https://${/:fx$/.test(key) ? "api-free" : "api"}.deepl.com/v2/translate`, {
+      method:"POST", headers:{ "Content-Type":"application/json", "Authorization": "DeepL-Auth-Key " + key }, body: JSON.stringify(b) }), 5000);
+    if(!r.ok){ console.warn("deepl", r.status); return null; }
+    const out = String((((await r.json()).translations || [])[0] || {}).text || "").trim();
+    return out ? { text: out, from, to, alts: [], via: "deepl" } : null;
+  }catch(e){ console.warn("deepl", e && e.message); return null; }
 }
 async function trAI(env, text, from, to){
   const system = "You translate between English and Croatian. Use standard everyday spoken Croatian (ijekavian, Croatian words, never Serbian) with perfect č ć š ž đ. Translate meaning and tone, not word by word. Reply with ONLY the translation.";
