@@ -709,7 +709,7 @@ html,body{max-width:100%;overflow-x:hidden}
    Standard Croatian only: ijekavian, Croatian lexicon.
    ============================================================ */
 
-const VERSION = "10.50";
+const VERSION = "10.51";
 
 /* ============================================================
    CONFIG — fill these in after creating your Supabase project.
@@ -9102,12 +9102,19 @@ function parseGloss(line){
   return base ? { base, en, note } : null;
 }
 const isInfinitive = w => /(ti|ći)(\s+se)?$/i.test(String(w || "").trim());
+let GLOSS_AT = null;                                       // the word the popup belongs to
 function placeGloss(g, target){
   const r = target.getBoundingClientRect();
+  g.style.maxHeight = ""; g.style.overflowY = "auto"; GLOSS_AT = target;
   g.style.left = Math.min(window.innerWidth - 260, Math.max(8, r.left)) + "px";
   g.style.top  = (r.bottom + 8) + "px";
   const h = g.offsetHeight;
-  if(r.bottom + 8 + h > window.innerHeight - 8 && r.top - 8 - h > 8) g.style.top = (r.top - 8 - h) + "px";   // no room below: open above the word
+  const below = window.innerHeight - r.bottom - 16, above = r.top - 16;
+  // always fully on screen: on the side of the word with room, and scrollable if it's taller than that
+  if(h > below){
+    if(above > below){ g.style.maxHeight = above + "px"; g.style.top = Math.max(8, r.top - 8 - Math.min(h, above)) + "px"; }
+    else g.style.maxHeight = below + "px";
+  }
 }
 function glossSentence(word){
   const t = (RD && RD.text && RD.text.indexOf(word) > -1) ? RD.text : (GLOSS_CTX || "");
@@ -9181,7 +9188,7 @@ async function fillGlossConj(key, target){
     const b2 = $("#gloss") && $("#gloss").dataset.k === key && $("#gloss .gconj");
     if(!b2 || !pres) return;
     b2.innerHTML = `<div style="font-size:11px;color:var(--stone-dim);margin-top:7px;letter-spacing:.05em">PRESENT · ${esc(p.base)}</div>` + conjHTML(pres) + pairHTML(p.base, WINFO["a:" + norm(p.base)]);
-    if(target) placeGloss($("#gloss"), target);
+    if(target || GLOSS_AT) placeGloss($("#gloss"), target || GLOSS_AT);
   };
   const have = knownPres(p.base);
   if(have) return show(have);
@@ -9190,6 +9197,7 @@ async function fillGlossConj(key, target){
   if(knownPres(p.base)) return show(knownPres(p.base));
   const b3 = $("#gloss").dataset.k === key && $("#gloss .gconj");
   if(b3) b3.innerHTML = got && got.none ? "" : `<button class="linkbtn" style="font-size:12.5px;margin-top:6px" onclick="fillGlossConj('${key}')">↻ Show the verb forms</button>`;
+  if(b3 && GLOSS_AT) placeGloss($("#gloss"), GLOSS_AT);
 }
 /* Present tense of a verb: from the course's own verbs, then ones seen before, then your cards.
    Only a verb found in none of them is asked from the AI, and then it's kept for good. */
@@ -9243,7 +9251,7 @@ document.addEventListener("click", e => {
   hideGloss();
 }, true);
 document.addEventListener("keydown", e => { if(e.key === "Escape") hideGloss(); });
-document.addEventListener("scroll", ()=>{ const g=$("#gloss"); if(g) g.classList.add("hidden"); }, true);
+document.addEventListener("scroll", e => { const g = $("#gloss"); if(g && !(e.target.closest && e.target.closest("#gloss"))) g.classList.add("hidden"); }, true);
 
 /* ============================================================
    RJEČNIK — thematic vocabulary packs
