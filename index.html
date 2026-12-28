@@ -709,7 +709,7 @@ html,body{max-width:100%;overflow-x:hidden}
    Standard Croatian only: ijekavian, Croatian lexicon.
    ============================================================ */
 
-const VERSION = "10.49";
+const VERSION = "10.50";
 
 /* ============================================================
    CONFIG — fill these in after creating your Supabase project.
@@ -5279,47 +5279,22 @@ async function aiFetch(body, ctrl){
 }
 /* For long answers (stories, readings): the text arrives as it's written, so the phone
    never sits on a silent connection and hangs up. The clock restarts with every piece. */
-async function askLong(system, messages, maxTokens, onText){
+async function askLong(system, messages, maxTokens, onText, cache, firstMs){
   if(GKEY) return askGemini(system, messages, maxTokens);
   const ctrl = new AbortController();
-  let timer; const tick = () => { clearTimeout(timer); timer = setTimeout(() => ctrl.abort(), 60000); };
-  tick();
+  let timer; const tick = ms => { clearTimeout(timer); timer = setTimeout(() => ctrl.abort(), ms); };
+  tick(firstMs || 60000);
   try{
-    const r = await aiFetch({ system, messages, maxTokens: maxTokens || 2048, stream: true }, ctrl);
+    const r = await aiFetch(Object.assign({ system, messages, maxTokens: maxTokens || 2048, stream: true }, cache ? { cache } : {}), ctrl);
     if(!r.ok){ let d = null; try{ d = await r.json(); }catch(e){}
-      throw new Error((d && d.error) || (r.status === 404 ? "NOPROXY:404" : "HTTP " + r.status)); }
+      throw new Error(r.status === 403 ? "ORIGIN" : (d && d.error) || (r.status === 404 ? "NOPROXY:404" : "HTTP " + r.status)); }
     const rd = r.body.getReader(), dec = new TextDecoder(); let t = "";
-    try{ for(;;){ const { done, value } = await rd.read(); if(done) break; tick(); t += dec.decode(value, { stream: true }); if(onText && t.trim()) onText(t.trim()); } }
+    try{ for(;;){ const { done, value } = await rd.read(); if(done) break; tick(firstMs ? 20000 : 60000); t += dec.decode(value, { stream: true }); if(onText && t.trim()) onText(t.trim()); } }
     catch(e){ throw new Error(e && e.name === "AbortError" ? "TIMEOUT" : "DROPPED"); }
     if(!t.trim()) throw new Error("Empty reply.");
     PROXY_OK = true;
     return t.trim();
   }finally{ clearTimeout(timer); }
-}
-
-async function askProxy(system, messages, maxTokens, cache){
-  let res;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), AI_TIMEOUT);
-  try{ res = await aiFetch(Object.assign({ system, messages, maxTokens: maxTokens || 2048 }, cache ? { cache } : {}), ctrl); }
-  finally{ clearTimeout(timer); }
-
-  if(res.status === 404){ throw new Error("NOPROXY:404"); }
-
-  let data = null, raw = "";
-  try{ raw = await res.text(); data = JSON.parse(raw); }
-  catch(e){ throw new Error("BADRESP:" + res.status + ":" + raw.slice(0,120).replace(/\s+/g," ")); }
-
-  if(!res.ok){
-    if(res.status === 429) throw new Error(data.error || "RATE");
-    if(res.status === 500) throw new Error("NOKEY");
-    if(res.status === 403) throw new Error("ORIGIN");
-    if(res.status === 405) throw new Error("OLDFN");
-    throw new Error("HTTP " + res.status + " — " + (data.error || "no detail"));
-  }
-  if(!data || !data.text) throw new Error("Empty reply.");
-  PROXY_OK = true;
-  return data.text.trim();
 }
 
 /* ============================================================
@@ -5442,7 +5417,18 @@ async function askProxyStream(system, messages, onText, maxTokens){
 // cache: a name for a question whose answer never changes (like a word's meaning) — the server keeps the answer
 async function ask(system, messages, maxTokens, cache){
   if(GKEY) return askGemini(system, messages, maxTokens);   // personal key wins, for local dev
-  return askProxy(system, messages, maxTokens, cache);      // always ask: an earlier hiccup says nothing about now
+  // Every AI feature goes through here, the same way as "Why?": the answer comes in as it's written.
+  // A slow, empty or garbled answer gets one more try before anyone sees an error.
+  const max = Math.max(maxTokens || 2048, 1200), wantsJSON = /Return ONLY (a |this |the )?JSON/i.test(system + messages.map(m => m.content).join("\n"));
+  for(let t = 0; ; t++){
+    try{
+      const txt = await askLong(system, messages, max, null, t ? null : cache, max > 2500 ? 45000 : t ? 30000 : 20000);
+      if(wantsJSON) try{ parseJSON(txt); }catch(e){ throw new Error("BADJSON"); }
+      return txt;
+    }catch(e){
+      if(t || !/TIMEOUT|DROPPED|Empty reply|BADJSON|BUSY|HTTP 5/i.test(String(e.message))) throw e;
+    }
+  }
 }
 function parseJSON(txt){
   let t = String(txt).replace(/```json/gi,"").replace(/```/g,"").trim();
@@ -5749,6 +5735,7 @@ async function fetchNote(kind){
   if(r[kind + "Note"] || NOTE_BUSY.has(kind) || NOTE_FAIL.has(kind)) return;
   if(kind === "word" && formNote()) return;
   NOTE_BUSY.add(kind);
+  const day = todayKey();
   const w = todayWord(), v = todayVerb();
   const prompt = kind === "word"
     ? `Croatian word: "${w[0]}" (rough English: "${w[1]}").
@@ -5763,7 +5750,8 @@ Return ONLY JSON, no markdown: {"meaning":"..."}`;
       "note:" + kind + ":" + (kind === "word" ? w[0] : v.i).toLowerCase().replace(/[^\wčćšžđ ]/g, "").slice(0, 60));
     const j = parseJSON(txt);
     if(!j || !j.meaning) throw new Error("no meaning");
-    r[kind + "Note"] = { meaning:String(j.meaning), ex:String(j.ex || ""), exEn:String(j.exEn || "") };
+    const now = day === todayKey() ? todayRec() : r;           // progress may have been reloaded meanwhile
+    now[kind + "Note"] = { meaning:String(j.meaning), ex:String(j.ex || ""), exEn:String(j.exEn || "") };
     save();
   }catch(e){
     NOTE_BUSY.delete(kind);
@@ -5842,9 +5830,12 @@ When you explain a correction: use plain everyday English. Don't use grammar ter
 const DC_RETRIED = new Set();
 function retryDailyCheck(kind){ DC_RETRIED.delete(kind); DC_BUSY.delete(kind); checkDailySentence(kind); }
 async function checkDailySentence(kind){
-  const r = todayRec(), slot = $("#dcf-" + kind);
-  if(!slot || !r[kind + "S"]) return;
-  if(r[kind + "F"] || DC_BUSY.has(kind)) return;            // already checked, or in flight
+  const r = todayRec(), slot = $("#dcf-" + kind), day = todayKey(), sent = r[kind + "S"];
+  if(!slot || !sent) return;
+  if(r[kind + "F"]) return;                                 // already checked
+  if(DC_BUSY.has(kind)){                                    // still being checked, but the page was redrawn: keep showing that
+    slot.innerHTML = `<span class="spin"></span> <span style="font-size:13px;color:var(--stone-dim)">Checking your sentence…</span>`; return;
+  }
   DC_BUSY.add(kind);
   const target = kind === "word" ? todayWord()[0] : todayVerb().i;
   slot.innerHTML = `<span class="spin"></span> <span style="font-size:13px;color:var(--stone-dim)">Checking your sentence…</span>`;
@@ -5855,8 +5846,9 @@ ${CHECK_RULES}
 ${courseContext()}
 Return ONLY JSON, no markdown: {"ok":true or false,"fixed":"<the corrected sentence, or identical if already fine>","en":"<English translation>","note":"<1–2 short, kind English sentences: what changed and why, in plain words, plus the unit pointer if it's later material>"}`}], 600);
     const j = parseJSON(txt);
-    r[kind + "F"] = { ok: !!j.ok, fixed: String(j.fixed || ""), en: String(j.en || ""), note: String(j.note || "") };
-    save();
+    // your progress may have been reloaded from your account meanwhile, so look today up again
+    const now = (S.daily || {})[day];
+    if(now && now[kind + "S"] === sent){ now[kind + "F"] = { ok: !!j.ok, fixed: String(j.fixed || sent), en: String(j.en || ""), note: String(j.note || "") }; save(); }
   }catch(e){
     DC_BUSY.delete(kind);
     if(!DC_RETRIED.has(kind)){                       // one quiet automatic retry first
@@ -6000,8 +5992,10 @@ function startCountdown(){
   }, 1000);
 }
 
+let HOME_TYPED = [];
 function wireDaily(){
   startCountdown();
+  HOME_TYPED.forEach(x => { const e = $("#dc-" + x.k); if(e){ e.value = x.v; if(x.f) e.focus({ preventScroll: true }); } }); HOME_TYPED = [];
   ["word","verb"].forEach(k => {
     const el = $("#dc-" + k);
     if(el) el.addEventListener("keydown", e => { if(e.key === "Enter") unlockDaily(k); });
@@ -6013,6 +6007,7 @@ function wireDaily(){
 
 function vHome(){
   CARD_SRC = "Daily phrases";
+  HOME_TYPED = ["word", "verb"].map(k => { const e = $("#dc-" + k); return e && e.value ? { k, v: e.value, f: document.activeElement === e } : null; }).filter(Boolean);
   if(migrateDaily() | pinToday()) save();               // single | on purpose: run both
   const u = nextUnit();
   const doneCount = UNITS.filter(u => unitState(u) === "done").length;
@@ -8995,7 +8990,7 @@ function prefetchPassage(){
   const todo = passageWords(text).filter(w => !batchDone(norm(w)));
   const job = { text, promise: null, byWord: {} };
   job.promise = (async () => {
-    if(!todo.length) return;
+    if(!todo.length){ prefetchVerbs(text); return; }
     // every chunk at once, so a word near the end doesn't wait for the beginning
     const chunks = [];
     for(let i = 0; i < todo.length; i += GLOSS_CHUNK) chunks.push(todo.slice(i, i + GLOSS_CHUNK));
@@ -9005,6 +9000,7 @@ function prefetchPassage(){
     // the AI sometimes skips a word: one catch-up request for whatever's missing
     const missing = passageWords(text).filter(w => !batchDone(norm(w)));
     if(missing.length && missing.length <= 90){ try{ await glossChunk(missing, text); }catch(e){} }
+    prefetchVerbs(text);
     keepReading();                              // so taps stay free after a reload
     const bad = res.find(r => r.status === "rejected");
     if(bad && passageWords(text).filter(w => !batchDone(norm(w))).length > 10) throw bad.reason;
@@ -9187,14 +9183,57 @@ async function fillGlossConj(key, target){
     b2.innerHTML = `<div style="font-size:11px;color:var(--stone-dim);margin-top:7px;letter-spacing:.05em">PRESENT · ${esc(p.base)}</div>` + conjHTML(pres) + pairHTML(p.base, WINFO["a:" + norm(p.base)]);
     if(target) placeGloss($("#gloss"), target);
   };
-  const have = WINFO["v:" + norm(p.base)];
+  const have = knownPres(p.base);
   if(have) return show(have);
   box.innerHTML = `<div style="font-size:12px;color:var(--stone-dim);margin-top:6px"><span class="spin"></span> verb forms…</div>`;
-  try{
-    const info = (await wordInfoBatch([{ w: p.base, en: gramOnly(p.en) ? "" : p.en }]))[0];
-    if(info && info.pres) show(info.pres);
-    else if($("#gloss .gconj")) $("#gloss .gconj").innerHTML = "";
-  }catch(e){ const b3 = $("#gloss .gconj"); if(b3 && $("#gloss").dataset.k === key) b3.innerHTML = ""; }
+  let got = null; try{ got = await verbPres([p.base]); }catch(e){}
+  if(knownPres(p.base)) return show(knownPres(p.base));
+  const b3 = $("#gloss").dataset.k === key && $("#gloss .gconj");
+  if(b3) b3.innerHTML = got && got.none ? "" : `<button class="linkbtn" style="font-size:12.5px;margin-top:6px" onclick="fillGlossConj('${key}')">↻ Show the verb forms</button>`;
+}
+/* Present tense of a verb: from the course's own verbs, then ones seen before, then your cards.
+   Only a verb found in none of them is asked from the AI, and then it's kept for good. */
+let PRES = null;
+function knownPres(inf){
+  if(!PRES){ PRES = {}; VERBS.forEach(v => PRES[norm(v.i)] = v.p); }
+  const k = norm(inf); if(PRES[k]) return PRES[k];
+  if(WINFO["v:" + k]) return WINFO["v:" + k];
+  const c = Object.entries(S.cards || {}).find(([x, v]) => v.pres && norm(splitCard(x)[0]) === k);
+  return c ? c[1].pres : null;
+}
+const PRES_BUSY = {};
+async function verbPres(list){
+  const all = [...new Set(list.map(x => String(x).trim().toLowerCase()))];
+  const waiting = all.filter(v => PRES_BUSY[v]).map(v => PRES_BUSY[v].catch(() => {}));
+  const todo = all.filter(v => !PRES_BUSY[v] && !knownPres(v)).slice(0, 14);
+  let none = false;
+  if(todo.length){
+    const run = (async () => {
+      const txt = await ask(STYLE_RULES + "You are a precise Croatian verb dictionary.", [{ role:"user", content:`Give the present tense of each Croatian verb: ${JSON.stringify(todo)}
+Return ONLY a JSON array, same order: [{"v":"<the infinitive as given>","pres":["<ja>","<ti>","<on>","<mi>","<vi>","<oni>"],"aspect":"impf or pf","pair":"<infinitive of its common partner of the other aspect, or empty>"}]
+Verb forms only, without the pronouns. Keep se after the verb if the infinitive has it (zvati se → zovem se). If an item isn't a verb, use an empty pres list.` }], 300 + todo.length * 130,
+        todo.length === 1 && /^[\wčćšžđ ]{2,40}$/.test(todo[0]) ? "pres:" + todo[0] : undefined);
+      const j = parseJSON(txt), arr = Array.isArray(j) ? j : [j];
+      todo.forEach((v, i) => {
+        const x = arr.find(y => y && norm(y.v || "") === norm(v)) || (arr.length === todo.length ? arr[i] : null); if(!x) return;
+        const pres = Array.isArray(x.pres) ? x.pres.map(f => String(f || "").replace(/^(ja|ti|on|ona|mi|vi|oni)\s+/i, "").trim()) : [];
+        if(!pres.length){ none = true; return; }
+        if(pres.length !== 6 || pres.some(f => !f || f.length > 40)) return;
+        WINFO["v:" + norm(v)] = pres;
+        if((x.aspect === "impf" || x.aspect === "pf") && !WINFO["a:" + norm(v)]) WINFO["a:" + norm(v)] = { aspect: x.aspect, pair: String(x.pair || "").trim() };
+      });
+      keepWinfo();
+    })();
+    todo.forEach(v => PRES_BUSY[v] = run);
+    try{ await run; }finally{ todo.forEach(v => delete PRES_BUSY[v]); }
+  }
+  await Promise.all(waiting);
+  return { none };
+}
+// all the verbs in the reading at once, in the background, so the forms are there when you tap
+function prefetchVerbs(text){
+  const v = passageWords(text).map(w => parseGloss(translationCache[norm(w)])).filter(p => p && isInfinitive(p.base) && !/\b(masculine|feminine|neuter)\b/i.test(p.note) && !knownPres(p.base)).map(p => p.base);
+  if(v.length) verbPres(v).catch(() => {});
 }
 function hideGloss(){ const g = $("#gloss"); if(g) g.classList.add("hidden"); }
 document.addEventListener("click", e => {
@@ -11155,11 +11194,13 @@ function vQQ(){
   if(inp){ inp.focus(); inp.addEventListener("keydown", e => { if(e.key === "Enter") answerQQ(-1); }); }
 }
 function answerQQ(i){
-  const r = todayRec(), q = r.qqQ; if(!q || r.qqA) return;
+  const r = todayRec(); if(!r.qqQ) r.qqQ = todayQQ();        // progress may have been reloaded since the page was drawn
+  const q = r.qqQ; if(!q) return;
+  if(r.qqA) return showQQ();
   let yours, ok;
   if(q.t === "mc"){ yours = q.o[i]; ok = i === q.a; }
   else {
-    yours = (($("#qqa") || {}).value || "").trim(); if(!norm(yours)) return;
+    yours = (($("#qqa") || {}).value || "").trim(); if(!norm(yours)){ $("#qqv").innerHTML = `<p style="color:var(--madder);font-size:14px">Type your answer first.</p>`; return; }
     const c = checkTyped(yours, q.a); ok = c.ok;
   }
   r.qqA = { yours, ok, i };

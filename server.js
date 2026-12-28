@@ -33,8 +33,8 @@ const MAX_MESSAGES    = 40;
 const MAX_TOTAL_CHARS = 24000;
 const MAX_OUTPUT      = 8192;
 const WINDOW_MS       = 60000;
-const MAX_PER_WINDOW  = 20;
-const MAX_PER_DAY     = 400;
+const MAX_PER_WINDOW  = 60;
+const MAX_PER_DAY     = 1500;
 
 // Best-effort: Workers isolates are recycled, so this slows casual abuse
 // rather than stopping a determined attacker.
@@ -214,41 +214,32 @@ async function handlePost(request, env, ctx){
       body: JSON.stringify(p)
     });
 
-  // Gemini streams Server-Sent Events. Unwrap them into plain text chunks so
-  // the browser can just read().  Status is checked before any piping, so the
-  // model-fallback chain still works on a failed stream.
-  function toPlainStream(upstream){
-    const dec = new TextDecoder();
-    let buf = "";
-    return new ReadableStream({
-      async start(controller){
-        const reader = upstream.body.getReader();
-        const enc = new TextEncoder();
-        try{
-          for(;;){
-            const { done, value } = await reader.read();
-            if(done) break;
-            buf += dec.decode(value, { stream: true });
-            const lines = buf.split("\n");
-            buf = lines.pop();
-            for(const line of lines){
-              if(!line.startsWith("data:")) continue;
-              const payload = line.slice(5).trim();
-              if(!payload || payload === "[DONE]") continue;
-              try{
-                const j = JSON.parse(payload);
-                const parts = (((j.candidates || [])[0] || {}).content || {}).parts || [];
-                const text = parts.map(p => p.text || "").join("");
-                if(text) controller.enqueue(enc.encode(text));
-              }catch(e){ /* partial JSON line, skip */ }
-            }
-          }
-        }catch(e){
-          console.error("stream broke:", e && e.message);
-        }finally{
-          controller.close();
+  // Gemini streams Server-Sent Events. Unwrap them into plain text chunks so the browser
+  // can just read(). Resolves only once real text has arrived (null = the reply was empty),
+  // so a model that says "OK" and then nothing never reaches the learner.
+  async function openStream(upstream){
+    const reader = upstream.body.getReader(), dec = new TextDecoder(), enc = new TextEncoder();
+    let buf = "", ended = false;
+    const read = async () => {                            // next piece of text, or null at the end
+      while(!ended){
+        const { done, value } = await reader.read();
+        if(done){ ended = true; buf += "\n"; } else buf += dec.decode(value, { stream: true });
+        const lines = buf.split("\n"); buf = lines.pop();
+        let out = "";
+        for(const line of lines){
+          if(!line.startsWith("data:")) continue;
+          try{ out += ((((JSON.parse(line.slice(5)).candidates || [])[0] || {}).content || {}).parts || []).map(p => p.text || "").join(""); }catch(e){}
         }
+        if(out) return out;
       }
+      return null;
+    };
+    const first = await read();
+    if(first == null) return null;
+    return new ReadableStream({
+      start(c){ c.enqueue(enc.encode(first)); },
+      async pull(c){ try{ const t = await read(); if(t == null) c.close(); else c.enqueue(enc.encode(t)); }catch(e){ console.error("stream broke:", e && e.message); c.error(e); } },
+      cancel(){ return reader.cancel().catch(() => {}); }
     });
   }
 
@@ -287,26 +278,22 @@ async function handlePost(request, env, ctx){
   const rank = s => s === 429 ? 4 : (s === 503 || s === 500 || s === 502) ? 3 : s === 404 ? 1 : 2;
   const note = (r, status, detail) => { if(!best || rank(status) > rank(best.status)) best = { status, detail, model: r.m }; };
 
-  for(const r of live){
+  // One try at one model: a finished Response, or null if it said no.
+  const attempt = async r => {
     try{
       if(r.kind !== "gemini"){
         const out = await askOther(env, r, system, contents, maxOut, baseConfig.temperature);
-        if(out.text){
-          if(out.text && cacheKey) bg(remember(out.text));
-          bg(saveLater());
-          return reply(out.text, r.m);
-        }
+        if(out.text) return { text: out.text, r };
         park(r.id, out.status, out.detail, out.retryAfter); note(r, out.status || 502, out.detail || "");
-        continue;
+        return null;
       }
-
-      const m = r.m;
+      const m = r.m, streaming = wantStream && !cacheKey;
       let payload = payloadFor(m);
-      let res = await withTimeout(send(m, payload, wantStream && !cacheKey));
+      let res = await withTimeout(send(m, payload, streaming));
       if(res.status === 400 && payload.generationConfig.thinkingConfig){
         NO_THINKING.add(m);
         payload = payloadFor(m);
-        res = await withTimeout(send(m, payload, wantStream && !cacheKey));
+        res = await withTimeout(send(m, payload, streaming));
       }
       if(!res.ok){
         let detail = "";
@@ -315,43 +302,67 @@ async function handlePost(request, env, ctx){
         note(r, res.status, detail);
         park(r.id, res.status, detail, res.headers.get("retry-after"));
         if(WORKING_MODEL === m) WORKING_MODEL = null;
-        continue;
+        return null;
       }
-      if(m !== WORKING_MODEL){ WORKING_MODEL = m; WORKING_SINCE = Date.now(); }
-
-      if(wantStream && !cacheKey){
-        bg(saveLater());
-        return new Response(toPlainStream(res), {
-          status: 200,
-          headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Model-Used": m, "X-Accel-Buffering": "no" }
-        });
+      if(streaming){
+        const st = await withTimeout(openStream(res));
+        if(!st){ note(r, 502, "EMPTY"); return null; }
+        return { stream: st, r };
       }
-
-      let data = await res.json();
-      let cand = (data.candidates || [])[0];
-      let text = (((cand || {}).content || {}).parts || []).map(p => p.text || "").join("").trim();
-      if(cand && cand.finishReason === "MAX_TOKENS" && maxOut < MAX_OUTPUT){
+      const pick = d => { const c = (d.candidates || [])[0]; return { c, t: (((c || {}).content || {}).parts || []).map(p => p.text || "").join("").trim() }; };
+      let { c, t } = pick(await withTimeout(res.json()));
+      if(c && c.finishReason === "MAX_TOKENS" && maxOut < MAX_OUTPUT){
         const bigger = payloadFor(m);
         bigger.generationConfig.maxOutputTokens = MAX_OUTPUT;
         const r2 = await withTimeout(send(m, bigger, false));
-        if(r2.ok){
-          data = await r2.json();
-          cand = (data.candidates || [])[0];
-          text = (((cand || {}).content || {}).parts || []).map(p => p.text || "").join("").trim();
-        }
+        if(r2.ok) ({ c, t } = pick(await withTimeout(r2.json())));
       }
-      if(!text || (cand && cand.finishReason === "MAX_TOKENS")){
-        note(r, 502, cand && cand.finishReason === "SAFETY" ? "SAFETY" : "EMPTY");
-        continue;                                   // an empty or cut-off reply: let the next model try
+      if(!t || (c && c.finishReason === "MAX_TOKENS")){
+        note(r, 502, c && c.finishReason === "SAFETY" ? "SAFETY" : "EMPTY");
+        return null;                                  // an empty or cut-off reply: let the next model try
       }
-      bg(remember(text));
-      bg(saveLater());
-      return reply(text, m);
+      return { text: t, r };
     }catch(err){
       console.warn(`${r.id} error:`, err && err.message);
-      park(r.id, err && err.name === "TimeoutError" ? 503 : 502, String(err && err.message), null);
+      park(r.id, 503, String(err && err.message), null);
       note(r, 503, "timeout");
+      return null;
     }
+  };
+
+  // Don't sit and wait for a slow model: after a few seconds the next one starts too,
+  // and the first real answer wins. At most three run at once.
+  const HEDGE_MS = maxOut <= 2500 ? 3500 : 9000;
+  const win = await new Promise(done => {
+    let i = 0, over = false, timer = null; const running = new Map();
+    const next = () => {
+      clearTimeout(timer); if(over) return;
+      if(i < live.length && running.size < 3){
+        const r = live[i++]; running.set(r.id, Date.now());
+        attempt(r).then(x => {
+          const t0 = running.get(r.id); running.delete(r.id);
+          if(over){ if(x && x.stream) x.stream.cancel().catch(() => {}); return; }
+          if(!x) return next();
+          over = true; clearTimeout(timer);
+          // the ones that were too slow get a two-minute break, so the next question starts with a quick one
+          running.forEach((t, id) => { if(t < t0 && !(waits[id] > Date.now())){ waits[id] = Date.now() + 120000; changed = true; } });
+          done(x);
+        });
+      }
+      if(i < live.length) timer = setTimeout(next, HEDGE_MS);
+      else if(!running.size){ over = true; done(null); }
+    };
+    next();
+  });
+  if(win){
+    if(win.r.kind === "gemini" && win.r.m !== WORKING_MODEL){ WORKING_MODEL = win.r.m; WORKING_SINCE = Date.now(); }
+    bg(saveLater());
+    if(win.stream) return new Response(win.stream, {
+      status: 200,
+      headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Model-Used": win.r.m, "X-Accel-Buffering": "no" }
+    });
+    bg(remember(win.text));
+    return reply(win.text, win.r.m);
   }
   bg(saveLater());
   const b = best || { status: 502, detail: "" };
