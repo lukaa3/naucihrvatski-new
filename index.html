@@ -709,7 +709,7 @@ html,body{max-width:100%;overflow-x:hidden}
    Standard Croatian only: ijekavian, Croatian lexicon.
    ============================================================ */
 
-const VERSION = "10.52";
+const VERSION = "10.53";
 
 /* ============================================================
    CONFIG — fill these in after creating your Supabase project.
@@ -10289,6 +10289,7 @@ function mergeState(a, b){
   keys("daily").forEach(k => {
     const x = (a.daily || {})[k] || {}, y = (b.daily || {})[k] || {};
     const m = Object.assign({}, y, x);
+    ["word", "verb"].forEach(f => { if(x[f + "S"] && x[f + "S"] !== y[f + "S"] && !x[f + "F"]) delete m[f + "F"]; });   // old feedback never sticks to a new sentence
     m.word = !!(x.word || y.word); m.verb = !!(x.verb || y.verb);
     // a finished day keeps the word that was actually done
     if(y.word && !x.word){ ["wordHr","wordEn","wordS","wordF"].forEach(f => { if(y[f] !== undefined) m[f] = y[f]; }); }
