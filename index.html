@@ -506,6 +506,10 @@ details.card > summary::-webkit-details-marker{display:none}
 .gex{margin-top:14px}.gex-s{font-family:var(--display);font-size:19px;line-height:1.4;margin:6px 0 4px}.gex-s b{color:var(--brass)}
 .gex-en{color:var(--stone-dim);font-style:italic;font-size:14px;margin:2px 0 6px}.gex-en summary{cursor:pointer;font-style:normal;font-size:13px}
 .gex-n{font-size:14px;margin:4px 0}
+#ply{position:fixed;left:12px;right:78px;bottom:calc(20px + env(safe-area-inset-bottom,0px));z-index:54;max-width:460px;display:flex;align-items:center;gap:4px;padding:5px 8px;background:var(--ink-2,#132036);border:1px solid var(--line-2);border-radius:999px;box-shadow:0 6px 20px rgba(0,0,0,.35)}
+#ply button{background:none;border:0;color:var(--stone);font-size:19px;min-width:34px;height:38px;padding:0;cursor:pointer;line-height:1}
+#ply button small{font-size:10px;margin-left:1px;color:var(--stone-dim)}
+#ply input{flex:1;min-width:30px;accent-color:var(--brass)}#ply span{font-family:var(--mono);font-size:10.5px;color:var(--stone-dim);white-space:nowrap}
 .aq-q{background:var(--deep-3);border-radius:12px 12px 3px 12px;padding:8px 11px;margin:8px 0 6px 34px;font-size:14.5px}
 .aq-a{font-size:15px;line-height:1.5;margin:6px 0 10px}.aq-a b{color:var(--brass)}.aq-a .linkbtn{font-size:inherit}
 #trPanel [hidden]{display:none}
@@ -709,7 +713,7 @@ html,body{max-width:100%;overflow-x:hidden}
    Standard Croatian only: ijekavian, Croatian lexicon.
    ============================================================ */
 
-const VERSION = "10.53";
+const VERSION = "10.54";
 
 /* ============================================================
    CONFIG — fill these in after creating your Supabase project.
@@ -4886,9 +4890,87 @@ function ttsCtx(){
   }
   return TTS.ctx;
 }
+const ttsStopNodes = () => { (TTS.nodes || []).forEach(n => { try{ n.stop(); }catch(e){} }); TTS.nodes = []; };
+/* Sound that's still arriving, kept in pieces so you can pause it or jump back. */
+function pcmPlayer(ac, rate){
+  const p = { bufs: [], dur: 0, done: false, paused: false, at: 0, base: null,
+    pos(){ return p.paused || p.base == null ? p.at : Math.max(0, Math.min(p.dur, ac.currentTime - p.base)); },
+    sched(x, from){
+      const skip = Math.max(0, from - x.t);
+      if(p.base == null) p.base = ac.currentTime + 0.05 - x.t - skip;
+      let when = p.base + x.t + skip;
+      if(when < ac.currentTime){ p.base += ac.currentTime + 0.03 - when; when = ac.currentTime + 0.03; }   // it arrived late: shift the rest
+      const n = ac.createBufferSource(); n.buffer = x.b; n.connect(ac.destination); n.start(when, skip); TTS.nodes.push(n);
+    },
+    add(f){ const b = ac.createBuffer(1, f.length, rate); b.getChannelData(0).set(f); const x = { b, t: p.dur }; p.bufs.push(x); p.dur += b.duration; if(!p.paused) p.sched(x, x.t); },
+    pause(){ p.at = p.pos(); p.paused = true; ttsStopNodes(); },
+    play(from){ if(from != null) p.at = Math.max(0, Math.min(p.dur, from)); ttsStopNodes(); p.base = null; p.paused = false; p.bufs.forEach(x => { if(x.t + x.b.duration > p.at + 0.01) p.sched(x, p.at); }); },
+    seek(to){ to = Math.max(0, Math.min(p.dur, to)); if(p.paused) p.at = to; else p.play(to); },
+    ended(){ return p.done && !p.paused && p.pos() >= p.dur - 0.05; }
+  };
+  return p;
+}
+/* ---- the small player: pause, back 5 seconds, forward 5 seconds. Shows for anything longer than a short phrase. ---- */
+const PLY = { mode: "", st: null, dev: null, t: null, off: 0 };
+function plyState(){
+  if(PLY.mode === "stream" && PLY.st){ const s = PLY.st; return { pos: s.pos(), dur: s.dur, playing: !s.paused && !s.ended(), ended: s.ended(), whole: s.done }; }
+  if(PLY.mode === "clip"){ const a = TTS.audio; return { pos: a.currentTime || 0, dur: isFinite(a.duration) ? a.duration : 0, playing: !a.paused && !a.ended, ended: a.ended, whole: true }; }
+  if(PLY.mode === "dev" && PLY.dev){ const d = PLY.dev; return { pos: d.i, dur: d.list.length, playing: d.on, ended: d.i >= d.list.length, whole: true, dev: true }; }
+  return { pos: 0, dur: 0, playing: false, ended: false, load: true };
+}
+function plyPlaying(){ return !!PLY.mode && plyState().playing; }
+function plyShow(text){
+  if(String(text).length <= 60) return plyHide();
+  if(!$("#ply")) document.body.insertAdjacentHTML("beforeend", `<div id="ply" role="group" aria-label="Audio player">
+    <button onclick="plyJump(-5)" aria-label="Back 5 seconds" id="ply-b">↺<small>5</small></button>
+    <button onclick="plyToggle()" id="ply-p" aria-label="Pause">⏸</button>
+    <button onclick="plyJump(5)" aria-label="Forward 5 seconds" id="ply-f">↻<small>5</small></button>
+    <input type="range" id="ply-r" min="0" max="1000" value="0" aria-label="Position"><span id="ply-t"></span>
+    <button onclick="plyClose()" aria-label="Close">×</button></div>`);
+  $("#ply-r").oninput = e => { const s = plyState(); if(s.dur) plySeek(s.dur * e.target.value / 1000); };
+  PLY.off = 0; clearInterval(PLY.t); PLY.t = setInterval(plyPaint, 250); plyPaint();
+}
+function plyPaint(){
+  const e = $("#ply"); if(!e) return;
+  const s = plyState(), f = x => mmss(Math.max(0, x));
+  $("#ply-p").textContent = s.load ? "…" : s.playing ? "⏸" : "▶"; $("#ply-p").setAttribute("aria-label", s.playing ? "Pause" : "Play");
+  if(document.activeElement !== $("#ply-r") || s.playing) $("#ply-r").value = s.dur ? Math.round(1000 * s.pos / s.dur) : 0;
+  $("#ply-t").textContent = s.load ? "" : s.dev ? `${Math.min(s.pos + 1, s.dur)}/${s.dur}` : s.whole ? `${f(s.pos)} / ${f(s.dur)}` : f(s.pos);
+  if(s.ended){ if(++PLY.off > 40) plyHide(); } else PLY.off = 0;                 // tidies itself away 10 seconds after the end
+}
+function plyHide(){ clearInterval(PLY.t); const e = $("#ply"); if(e) e.remove(); }
+function plyClose(){
+  TTS.seq++; ttsStopStream(); devStop(); try{ TTS.audio && TTS.audio.pause(); }catch(e){}
+  ttsLoading(false); PLY.mode = ""; plyHide();
+}
+function plyToggle(){
+  const s = plyState(); if(s.load) return;
+  if(PLY.mode === "stream"){ const x = PLY.st; try{ TTS.ctx.resume(); }catch(e){} if(s.ended) x.play(0); else if(x.paused) x.play(); else x.pause(); }
+  else if(PLY.mode === "clip"){ const a = TTS.audio; if(a.paused || a.ended){ if(a.ended) a.currentTime = 0; a.play().catch(() => {}); } else a.pause(); }
+  else if(s.playing) devStop(); else devPlay(s.ended ? 0 : PLY.dev.i);
+  plyPaint();
+}
+function plySeek(to){
+  if(PLY.mode === "stream") PLY.st.seek(to);
+  else if(PLY.mode === "clip"){ const a = TTS.audio, was = a.ended; a.currentTime = Math.max(0, Math.min((a.duration || 0) - 0.05, to)); if(was) a.play().catch(() => {}); }
+  else if(PLY.mode === "dev"){ const i = Math.max(0, Math.min(PLY.dev.list.length - 1, Math.floor(to))); if(PLY.dev.on) devPlay(i); else PLY.dev.i = i; }
+  plyPaint();
+}
+function plyJump(n){ const s = plyState(); if(!s.load) plySeek(s.dev ? s.pos + Math.sign(n) : s.pos + n); }     // the phone's own voice can only jump by sentence
+function devStop(){ const d = PLY.dev; if(d){ d.on = false; d.run++; } try{ speechSynthesis.cancel(); }catch(e){} }
+function devPlay(i){
+  const d = PLY.dev; if(!d) return; devStop();
+  d.i = i; d.on = true; const run = d.run;
+  const next = () => {
+    if(run !== d.run) return;
+    if(d.i >= d.list.length){ d.on = false; return; }
+    const u = d.make(d.list[d.i]); u.onend = () => { if(run === d.run){ d.i++; next(); } }; speechSynthesis.speak(u);
+  };
+  next();
+}
 function ttsStopStream(){
-  (TTS.nodes || []).forEach(n => { try{ n.stop(); }catch(e){} });
-  TTS.nodes = [];
+  ttsStopNodes();
+  if(PLY.st){ PLY.st = null; if(PLY.mode === "stream") PLY.mode = ""; }
   if(TTS.reader){ try{ TTS.reader.cancel(); }catch(e){} TTS.reader = null; }
 }
 async function ttsSaved(key){
@@ -4915,18 +4997,15 @@ async function ttsStreamPlay(text, voice, my, onStart){
   }
   const rate = +(r.headers.get("X-Rate") || 24000);
   const reader = r.body.getReader(); TTS.reader = reader;
-  const all = []; let pending = new Uint8Array(0), started = false, at = 0, total = 0;
+  const all = [], st = pcmPlayer(ac, rate); let pending = new Uint8Array(0), started = false, total = 0;
   const play = force => {
     const n = pending.length >> 1;
     if(!n || (!started && !force && n < rate * 0.3) || (started && !force && n < rate * 0.15)) return;
     const f = new Float32Array(n), dv = new DataView(pending.buffer, pending.byteOffset, n * 2);
     for(let i = 0; i < n; i++) f[i] = dv.getInt16(i * 2, true) / 32768;
     pending = pending.slice(n * 2);
-    const b = ac.createBuffer(1, n, rate); b.getChannelData(0).set(f);
-    const src = ac.createBufferSource(); src.buffer = b; src.connect(ac.destination);
-    if(!started){ started = true; at = ac.currentTime + 0.05; onStart(); }
-    if(at < ac.currentTime) at = ac.currentTime + 0.03;
-    src.start(at); at += b.duration; TTS.nodes.push(src);
+    if(!started){ started = true; PLY.st = st; PLY.mode = "stream"; onStart(); }
+    st.add(f);
   };
   for(;;){
     const { done, value } = await reader.read();
@@ -4936,7 +5015,7 @@ async function ttsStreamPlay(text, voice, my, onStart){
     const p = new Uint8Array(pending.length + value.length); p.set(pending); p.set(value, pending.length); pending = p;
     play(false);
   }
-  play(true);
+  play(true); st.done = true;
   TTS.reader = null;
   if(total < 2000) throw new Error("TTS empty");
   // keep the whole thing, so the next play is instant (and slow mode can use it)
@@ -4975,6 +5054,7 @@ async function speakNatural(text, only, strict){
     a.src = a.dataset.url;
     a.playbackRate = S.slowAudio || TTS.slowOnce ? 0.75 : 1;
     try{ a.preservesPitch = true; }catch(e){}
+    PLY.mode = "clip";
     await a.play();
     return true;
   }catch(e){
@@ -5006,7 +5086,8 @@ async function ttsPump(){
 function speak(text, opts){
   text = String(text || "").trim(); if(!text) return;
   try{ const ac = ttsCtx(); if(ac && ac.state === "suspended") ac.resume(); }catch(e){}   // must happen during the tap (iPhone)
-  ttsStopStream();
+  ttsStopStream(); devStop(); PLY.dev = null; PLY.mode = "";
+  plyShow(text);
   TTS.last = text;
   TTS.slowOnce = !!(opts && opts.slow);
   if(S.naturalVoice !== false && navigator.onLine !== false){
@@ -5023,7 +5104,7 @@ function speak(text, opts){
 
 let VOICE_WARNED = false;
 function speakDevice(text){
-  if(!window.speechSynthesis) return;
+  if(!window.speechSynthesis) return plyHide();
   if(voiceQuality() === "none" && !VOICE_WARNED){
     VOICE_WARNED = true;
     const el = document.createElement("div");
@@ -5035,14 +5116,17 @@ function speakDevice(text){
   }
   const v = croVoice();
   if(!v){
+    plyHide();
     if(!VOICEWARNED){ VOICEWARNED = true; voiceHelp(); }
     return;
   }
   try{
     speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(String(text).replace(/\s*\/\s*/g," , "));
-    u.lang = v.lang || "hr-HR"; u.rate = S.slowAudio || TTS.slowOnce ? .7 : .95; u.voice = v;
-    speechSynthesis.speak(u);
+    const slow = TTS.slowOnce;
+    const make = t => { const u = new SpeechSynthesisUtterance(t); u.lang = v.lang || "hr-HR"; u.rate = S.slowAudio || slow ? .7 : .95; u.voice = v; return u; };
+    const full = String(text).replace(/\s*\/\s*/g," , ");
+    PLY.dev = { list: full.length > 60 ? full.split(/(?<=[.!?…])\s+/).filter(Boolean) : [full], i: 0, on: false, run: 0, make };
+    PLY.mode = "dev"; devPlay(0);
   }catch(e){}
 }
 
@@ -5595,7 +5679,57 @@ function wordOfDay(k){ const p = wordPool(); return p[(dayIndex(k || todayKey())
 function verbOfDay(k){ return VERBS[(dayIndex(k || todayKey()) * 104729) % VERBS.length]; }
 
 function todayRec(){ S.daily = S.daily || {}; const k = todayKey(); return S.daily[k] = S.daily[k] || {}; }
-function dayDone(k){ const r = (S.daily || {})[k]; return !!(r && r.word && r.verb); }
+// a day counts when you did both the word and the verb, or spent 15 minutes in the app
+function dayDone(k){ const r = (S.daily || {})[k]; return !!(r && ((r.word && r.verb) || (r.sec || 0) >= TIME_GOAL)); }
+function dayJustDone(quiet){
+  const n = dailyStreak();
+  if(STREAK_MILESTONES.includes(n)) pushEvent(`🔥 ${n}-day streak!`, `${n} days in a row of Croatian. Svaka čast!`);
+  if(!quiet) setTimeout(() => celebrate(STREAK_MILESTONES.includes(n) ? `${n}-day streak!` : "Day done!", `🔥 ${n} ${n === 1 ? "day" : "days"} in a row`), 600);
+  setTimeout(() => pushSync(true), 2000);                    // stop today's streak reminders
+}
+/* ⏱ Time in the app. Runs by itself while the app is open and you're doing something
+   (tapping, scrolling, typing or listening); stops after two quiet minutes. */
+const TIME_GOAL = 15 * 60;
+const TM = { at: Date.now(), last: Date.now(), since: 0 };
+const mmss = s => `${Math.floor(s / 60)}:${pad2(Math.floor(s % 60))}`;
+const timeToday = () => ((S.daily || {})[todayKey()] || {}).sec || 0;
+["pointerdown", "keydown", "scroll", "input"].forEach(e => document.addEventListener(e, () => { TM.last = Date.now(); }, { capture: true, passive: true }));
+function timeTick(){
+  const now = Date.now(), gap = Math.min(10, (now - TM.at) / 1000); TM.at = now;
+  const live = !document.hidden && !(CLOUD.user && !CLOUD.loaded) && (now - TM.last < 120000 || plyPlaying() || !!REC);
+  if(live){
+    const was = dayDone(todayKey()), r = todayRec(), before = r.sec || 0;
+    r.sec = Math.round((before + gap) * 10) / 10; TM.since += gap;
+    if(before < TIME_GOAL && r.sec >= TIME_GOAL){
+      TM.since = 0; save(); timeToast(was);
+      if(!was) dayJustDone(true);                              // no full-screen party: you may be in the middle of something
+    } else if(TM.since >= 60){ TM.since = 0; save(); }
+  }
+  timePaint(live);
+}
+function timeToast(was){
+  const e = document.createElement("div"); e.className = "tts-pill"; e.style.bottom = "82px";
+  e.textContent = was ? "⏱ 15 minutes today. Bravo!" : `⏱ 15 minutes! Today counts · 🔥 ${dailyStreak()}`;
+  document.body.appendChild(e); setTimeout(() => e.remove(), 6000);
+}
+function timePaint(live){
+  const e = $("#time-now"); if(!e) return;
+  const t = timeToday(); e.textContent = mmss(t); e.style.color = t >= TIME_GOAL ? "var(--olive)" : "";
+  $("#time-bar").style.width = Math.min(100, 100 * t / TIME_GOAL) + "%";
+  $("#time-st").textContent = t >= TIME_GOAL ? "✓ Done. Today counts for your streak." : live ? `Running · ${mmss(TIME_GOAL - t)} to go` : "Paused. Tap or scroll to keep going.";
+}
+function timeCardHTML(){
+  const di = dayIndex(todayKey()), t = timeToday(), week = [];
+  for(let i = 6; i >= 0; i--){ const k = keyOfIndex(di - i); week.push([k, ((S.daily || {})[k] || {}).sec || 0]); }
+  return `<div class="card" style="margin-top:14px"><div class="kicker">time today · vrijeme danas</div>
+    <div style="display:flex;align-items:baseline;gap:8px"><span id="time-now" style="font-family:var(--mono);font-size:40px;line-height:1.1${t >= TIME_GOAL ? ";color:var(--olive)" : ""}">${mmss(t)}</span><span style="color:var(--stone-dim)">/ 15:00</span></div>
+    <div class="progressline" style="margin:10px 0 8px"><i id="time-bar" style="width:${Math.min(100, 100 * t / TIME_GOAL)}%"></i></div>
+    <div id="time-st" style="font-size:13.5px;color:var(--stone-dim)">${t >= TIME_GOAL ? "✓ Done. Today counts for your streak." : `${mmss(TIME_GOAL - t)} to go`}</div>
+    <div class="sp-bars" style="margin-top:14px">${week.map(([k, x]) => `<div><i style="height:${Math.max(3, Math.min(48, 48 * x / TIME_GOAL))}px;${x >= TIME_GOAL ? "background:var(--olive)" : ""}"></i><b>${Math.floor(x / 60)}m</b><span>${+k.slice(8)}.${+k.slice(5, 7)}.</span></div>`).join("")}</div>
+    <p style="font-size:13px;color:var(--stone-dim);margin:12px 0 0">It runs by itself while you use the app and stops after 2 quiet minutes. 15 minutes counts for your streak, even without the word and verb.</p></div>`;
+}
+setInterval(timeTick, 1000);
+document.addEventListener("visibilitychange", () => { TM.at = Date.now(); if(document.hidden){ if(TM.since >= 1){ TM.since = 0; save(); } } else TM.last = Date.now(); });
 
 function dailyStreak(){
   let i = dayIndex(todayKey());
@@ -5798,12 +5932,7 @@ function unlockDaily(kind){
   }
   const wasDone = dayDone(todayKey());
   r[kind] = true; r[kind + "S"] = s;
-  if(!wasDone && dayDone(todayKey())){
-    const n = dailyStreak();
-    if(STREAK_MILESTONES.includes(n)) pushEvent(`🔥 ${n}-day streak!`, `${n} days in a row of Croatian. Svaka čast!`);
-    setTimeout(() => celebrate(STREAK_MILESTONES.includes(n) ? `${n}-day streak!` : "Day done!", `🔥 ${n} ${n === 1 ? "day" : "days"} in a row`), 600);
-    setTimeout(() => pushSync(true), 2000);                  // stop today's streak reminders
-  }
+  if(!wasDone && dayDone(todayKey())) dayJustDone();
   // learning it once = it goes into your flashcards automatically (unstar any time)
   const w = todayWord(), v = todayVerb();
   if(kind === "word"){ r.wordHr = w[0]; r.wordEn = w[1]; }
@@ -5946,7 +6075,7 @@ function calendarHTML(){
   for(let d = 1; d <= days; d++){
     const k = keyOf(y, m, d), r = (S.daily || {})[k] || {};
     const n = (r.word ? 1 : 0) + (r.verb ? 1 : 0);
-    const cls = n === 2 ? "full" : n === 1 ? "half" : "";
+    const cls = dayDone(k) ? "full" : n === 1 ? "half" : "";
     cells += `<div class="cal-d ${cls} ${k === tk ? "today" : ""} ${dayIndex(k) > ti ? "future" : ""}">${d}</div>`;
   }
   return `<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
@@ -5957,15 +6086,15 @@ function calendarHTML(){
     </div>
     <div class="cal">${cells}</div>
     <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;font-size:12px;color:var(--stone-dim)">
-      <span><span class="cal-key full"></span> both done</span>
-      <span><span class="cal-key half"></span> one done</span>
+      <span><span class="cal-key full"></span> done</span>
+      <span><span class="cal-key half"></span> halfway</span>
       <span><span class="cal-key today"></span> today</span>
     </div>`;
 }
 
 function streakCardHTML(){
   const s = dailyStreak(), b = bestStreak(), r = (S.daily || {})[todayKey()] || {};
-  const doneToday = (r.word ? 1 : 0) + (r.verb ? 1 : 0);
+  const doneToday = (r.word ? 1 : 0) + (r.verb ? 1 : 0), counts = dayDone(todayKey());
   return `<div class="card">
     <div class="kicker">daily streak · dani zaredom</div>
     <div style="display:flex;align-items:flex-end;gap:18px;flex-wrap:wrap;margin-bottom:14px">
@@ -5973,12 +6102,12 @@ function streakCardHTML(){
         <div style="font-size:12px;color:var(--stone-dim)">day${s === 1 ? "" : "s"} in a row</div></div>
       <div style="font-size:13.5px;color:var(--stone-dim);padding-bottom:4px">
         Best: <b style="color:var(--stone)">${b}</b><br>
-        Today: <b style="color:${doneToday === 2 ? "var(--olive)" : "var(--brass)"}">${doneToday} of 2</b> done
+        Today: <b style="color:${counts ? "var(--olive)" : "var(--brass)"}">${doneToday} of 2</b> · ${Math.floor((r.sec || 0) / 60)} of 15 min
       </div>
     </div>
-    <p style="font-size:13px;color:var(--stone-dim);margin:0 0 12px">${doneToday === 2
-      ? "Both done — today counts. See you tomorrow."
-      : "Unlock both the word and the verb of the day to keep your streak going."}</p>
+    <p style="font-size:13px;color:var(--stone-dim);margin:0 0 12px">${counts
+      ? "Done — today counts. See you tomorrow."
+      : "Do the word and verb of the day, or spend 15 minutes in the app, to keep your streak going."}</p>
     ${calendarHTML()}
   </div>`;
 }
@@ -7819,7 +7948,7 @@ function spCancel(){
 async function spStart(){
   if(REC || SP.state) return;
   SP.err = ""; SP.state = "wait";
-  try{ TTS.seq++; ttsStopStream(); if(TTS.audio) TTS.audio.pause(); if(window.speechSynthesis) speechSynthesis.cancel(); }catch(e){}
+  try{ plyClose(); }catch(e){}
   const ac = ttsCtx(); try{ if(ac && ac.state !== "running") ac.resume(); }catch(e){}
   if(!navigator.mediaDevices || !window.MediaRecorder){ SP.state = ""; SP.err = "This browser can't record. Try the latest Safari or Chrome."; return spPaint(); }
   spSession("play-and-record");
@@ -9390,7 +9519,7 @@ function aqPaint(){
   const l = $("#aqList"); if(!l) return;
   l.innerHTML = AQ.h.length ? AQ.h.map((m, i) => m.who === "me" ? `<div class="aq-q">${esc(m.t)}</div>`
       : `<div class="aq-a">${m.err ? `<span style="color:var(--madder)">${esc(m.t)}</span>` : m.t ? aqHTML(m.t) : `<span class="spin"></span>`}
-         ${m.done && !m.err ? `<div class="tr-via" style="margin-top:6px;display:flex;gap:8px;justify-content:space-between;align-items:center"><span>free AI — can be wrong</span><button class="linkbtn" onclick="aqClaude(${i})">Ask Claude ↗</button></div>` : ""}</div>`).join("")
+         ${m.done && !m.err ? `<div class="tr-via" style="margin-top:6px;display:flex;gap:8px;justify-content:space-between;align-items:center"><span>free AI — can be wrong</span><button class="linkbtn" onclick="aqClaude(${i})">Ask in the Claude app ↗</button></div>${m.web ? `<div style="font-size:12.5px;color:var(--stone-dim);margin-top:6px">Your question is copied, so you can paste it into any chat. App didn't open? <a href="${esc(m.web)}" target="_blank" rel="noopener" style="color:var(--brass)">Use the browser</a></div>` : ""}` : ""}</div>`).join("")
     : `<p style="font-size:14px;color:var(--stone-dim);margin:4px 0 10px">Grammar, a word, what's on this page, or anything else. You'll get a short answer and the unit that teaches it.</p>`;
   const p = $("#trPanel"); if(p && AQ.h.length) p.scrollTop = p.scrollHeight;
 }
@@ -9419,9 +9548,10 @@ function trWhy(){
 // opens the question in the person's own Claude account — the app never uses anyone's Claude
 function aqClaude(i){
   const q = AQ.h[i - 1]; if(!q) return;
-  const t = "I'm learning Croatian. Explain simply and briefly, with examples. " + (q.p || q.t);
+  const t = "I'm learning Croatian. Explain simply and briefly, with examples. " + (q.p || q.t), web = "https://claude.ai/new?q=" + encodeURIComponent(t);
   try{ navigator.clipboard.writeText(t).catch(() => {}); }catch(e){}
-  window.open("https://claude.ai/new?q=" + encodeURIComponent(t), "_blank", "noopener");
+  AQ.h.forEach(m => delete m.web); AQ.h[i].web = web; aqPaint();              // a browser link stays there in case there's no app
+  location.href = "claude://claude.ai/new?q=" + encodeURIComponent(t);        // the Claude app, signed in as whoever's phone this is
 }
 function trClose(){ const p = $("#trPanel"); if(p) p.hidden = true; }
 function trSwap(){
@@ -10290,6 +10420,7 @@ function mergeState(a, b){
     const x = (a.daily || {})[k] || {}, y = (b.daily || {})[k] || {};
     const m = Object.assign({}, y, x);
     ["word", "verb"].forEach(f => { if(x[f + "S"] && x[f + "S"] !== y[f + "S"] && !x[f + "F"]) delete m[f + "F"]; });   // old feedback never sticks to a new sentence
+    if(x.sec || y.sec) m.sec = Math.max(x.sec || 0, y.sec || 0);
     m.word = !!(x.word || y.word); m.verb = !!(x.verb || y.verb);
     // a finished day keeps the word that was actually done
     if(y.word && !x.word){ ["wordHr","wordEn","wordS","wordF"].forEach(f => { if(y[f] !== undefined) m[f] = y[f]; }); }
@@ -10748,6 +10879,7 @@ function vSave(){
 
   shell("your account · račun", "Your <i>progress</i>", "",
     `<div class="card"><div class="kicker">account</div>${account}</div>
+    ${timeCardHTML()}
 
     ${signedIn ? `
     <div class="card" style="margin-top:14px">
@@ -11036,7 +11168,7 @@ async function testKey(){
    NOTIFICATIONS — reminders sent by the server (see _worker.js)
    ============================================================ */
 const NOTIF_TYPES = [
-  ["streak",    "🔥 Streak warning",     "2 pm, 8 pm and 10 pm — only while today's word and verb aren't done"],
+  ["streak",    "🔥 Streak warning",     "2 pm, 8 pm and 10 pm — only until today counts (word and verb, or 15 minutes)"],
   ["phrase",    "💬 Phrase of the day",  "9 am"],
   ["qq",        "❓ Quick question",      "5 pm — from units you've passed. Tap it to answer."],
   ["cards",     "🃏 Flashcards waiting",  "7 pm — only if you haven't studied cards that day"],

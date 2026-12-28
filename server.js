@@ -850,9 +850,9 @@ function plan(rec, now){
   const out = [];
   if(p.streak && !done && (h === 14 || h === 20 || h === 22)){
     const keep = n > 0 ? `your ${n}-day streak` : "a new streak";
-    out.push(h === 14 ? { title:"🔥 Today's word and verb are waiting", body:`Two quick sentences keep ${keep} going.`, url:"/?go=home", tag:"streak", ttl:7200 }
-      : h === 20 ? { title:"⏰ Streak check", body:`Today's word and verb still aren't done. Two minutes now saves ${keep}.`, url:"/?go=home", tag:"streak", ttl:7200 }
-      : { title:"🚨 Last reminder today", body:`Do today's word and verb before bed to keep ${keep}.`, url:"/?go=home", tag:"streak", ttl:7200 });
+    out.push(h === 14 ? { title:"🔥 Today's word and verb are waiting", body:`Two quick sentences or 15 minutes in the app keep ${keep} going.`, url:"/?go=home", tag:"streak", ttl:7200 }
+      : h === 20 ? { title:"⏰ Streak check", body:`Today's word and verb still aren't done. Two sentences, or 15 minutes in the app, saves ${keep}.`, url:"/?go=home", tag:"streak", ttl:7200 }
+      : { title:"🚨 Last reminder today", body:`Do today's word and verb, or 15 minutes in the app, to keep ${keep}.`, url:"/?go=home", tag:"streak", ttl:7200 });
   }
   if(p.phrase && h === 9 && d.phr && d.phr[day]){
     const [hr, en] = d.phr[day];
