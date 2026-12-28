@@ -366,6 +366,9 @@ details.card > summary::-webkit-details-marker{display:none}
 /* ---------- reading ---------- */
 .read{font-family:var(--display);font-size:20px;line-height:1.75;max-width:62ch}
 .read w{cursor:pointer;border-bottom:1px dotted rgba(107,166,255,.45)}
+w[data-c]{cursor:pointer;border-bottom:1px dotted rgba(107,166,255,.4);-webkit-tap-highlight-color:rgba(107,166,255,.25)}
+.dw-no w,.dw-x w{border-bottom:0}
+.gloss b .spk{font-size:14px}
 .read w:hover{color:var(--brass);background:rgba(107,166,255,.12)}
 .gloss{
   position:fixed;background:var(--deep-3);border:1px solid var(--brass);border-radius:9px;
@@ -713,7 +716,7 @@ html,body{max-width:100%;overflow-x:hidden}
    Standard Croatian only: ijekavian, Croatian lexicon.
    ============================================================ */
 
-const VERSION = "10.54";
+const VERSION = "10.55";
 
 /* ============================================================
    CONFIG — fill these in after creating your Supabase project.
@@ -6567,7 +6570,7 @@ function reviewHTML(log){
         ${x.qEn ? `<div class="rv-sub">${esc(x.qEn)}</div>` : ""}
         <div class="rv-a">${x.ok
           ? `You: <b>${esc(x.yours)}</b>${!x.right || rvPlain(x.right) === rvPlain(x.yours) ? "" : norm(x.right) === norm(x.yours) ? ` <span style="color:var(--stone-dim)">· with the accents: ${esc(x.right)}</span>` : ` <span style="color:var(--stone-dim)">· also right: ${esc(x.right)}</span>`}`
-          : `You: <s>${esc(x.yours || "—")}</s> → <b>${esc(x.right)}</b>`}</div>
+          : `You: <s>${esc(x.yours || "—")}</s> → <b${/^🎧/.test(x.q) || /[čćšžđ]/i.test(x.right) ? ` class="rv-hr"` : ""}>${esc(x.right)}</b>`}</div>
         ${x.e ? `<div class="rv-sub">${esc(x.e)}</div>` : ""}
       </div>`).join("")}
   </div>`;
@@ -6759,7 +6762,7 @@ function paintDrill(){
   const a = $("#ans");
   if(a){ a.focus(); a.addEventListener("keydown", e=>{ if(e.key==="Enter") pick(-1); }); }
 }
-let GLOSS_CTX = "";
+let GLOSS_CTX = "", GLOSS_TAPPED = "";
 /* Show / hide English without redrawing — so an answered question stays answered. */
 function toggleQuizEn(btn){
   D.showEn = !D.showEn;
@@ -7906,7 +7909,7 @@ function spPaint(){
   const dots = d.q.map((q, i) => `<button class="chip" aria-pressed="${!SP.own && i === SP.i}" onclick="spGo(${i})">${d.r[q.hr] != null ? (d.r[q.hr] >= .8 ? "✓" : "~") : i + 1}</button>`).join("");
   const r = SP.res;
   let k = -1;
-  const line = r ? esc(x.hr).replace(/[A-Za-zČčĆćŠšŽžĐđ]+/g, t => { const w = r.words[++k]; return w ? `<button class="sp-w s${w.s}" onclick="speak('${esc(t)}')">${t}</button>` : t; }) : esc(x.hr);
+  const line = r ? esc(x.hr).replace(/[A-Za-zČčĆćŠšŽžĐđ]+/g, t => { const w = r.words[++k]; return w ? `<button class="sp-w s${w.s}" onclick="gloss(event,'${esc(t)}',SP.cur.hr)">${t}</button>` : t; }) : esc(x.hr);
   const tips = r ? r.words.filter(w => w.s < 2 && w.tip) : [];
   const good = r ? r.words.filter(w => w.s === 2).length : 0;
   const rec = SP.state === "rec", busy = SP.state === "busy";
@@ -9073,22 +9076,19 @@ function readQuiz(){
   paintDrill();
 }
 
-const GLOSS_COOLDOWN = 400;                   // ms between API calls
-const GLOSS_PAUSE = 15000;                    // ms to back off after a rate-limit error
-let glossLastCall = 0, glossPausedUntil = 0;
-const glossInFlight = {};                     // word -> pending promise, so a double-tap is one request
-
-function glossLookupCached(key){
-  if(translationCache[key]) return translationCache[key];
-  // inflected forms: "kući" can reuse the glossary entry for "kuća"
-  const k = Object.keys(translationCache).find(x => x.length >= 4 && key.startsWith(x.slice(0, Math.max(3, x.length - 2))));
-  return k ? translationCache[k] : null;
+/* Words looked up before stay on this device, so they open at once next time. */
+const GKEEP = (() => { try{ return JSON.parse(localStorage.getItem("nauci-gloss") || "{}"); }catch(e){ return {}; } })();
+Object.keys(GKEEP).forEach(k => { if(!translationCache[k]) translationCache[k] = GKEEP[k]; });
+let GKEEP_T = null;
+function glossKeep(k, v){
+  delete GKEEP[k]; GKEEP[k] = v;
+  clearTimeout(GKEEP_T); GKEEP_T = setTimeout(() => { const ks = Object.keys(GKEEP); ks.slice(0, Math.max(0, ks.length - 900)).forEach(x => delete GKEEP[x]); try{ localStorage.setItem("nauci-gloss", JSON.stringify(GKEEP)); }catch(e){} }, 500);
 }
 
 /* ---- On the first tap, translate every word in the passage at once
-   (about 60 words per request), so every later tap is instant and free. ---- */
+   (about 36 words per request), so every later tap is instant and free. ---- */
 let glossBatch = null;                        // { text, promise } for the passage on screen
-const GLOSS_CHUNK = 60;
+const GLOSS_CHUNK = 36;                       // small enough that a slow AI gets swapped out quickly
 
 function passageWords(text){
   const seen = new Set(), out = [];
@@ -9109,13 +9109,13 @@ ${JSON.stringify(words)}
 Each value must be one line in exactly this format:
 <dictionary form> — <English meaning> (<short grammatical note in English, for a noun start with its gender, e.g. feminine, genitive singular; for a verb e.g. 1st person present>)
 
-Return ONLY a JSON object mapping each word to its line. No markdown, no other text.`}], 4000);
+Return ONLY a JSON object mapping each word to its line. No markdown, no other text.`}], 300 + words.length * 60);
   const j = parseJSON(txt);
   if(!j || typeof j !== "object" || Array.isArray(j)) throw new Error("bad batch");
   let n = 0;
   Object.keys(j).forEach(w => {
     const v = String(j[w] || "").trim();
-    if(v && v.indexOf("—") > -1){ translationCache[norm(w)] = v; n++; }
+    if(v && v.indexOf("—") > -1){ translationCache[norm(w)] = v; glossKeep(norm(w), v); n++; }
   });
   return n;
 }
@@ -9148,79 +9148,101 @@ function prefetchPassage(){
 // A word counts as looked up only once it has a full popup line (not just a glossary meaning).
 function batchDone(key){ const v = translationCache[key]; return !!(v && v.indexOf("—") > -1); }
 
-async function gloss(ev, word){
-  const g = $("#gloss");
-  const key = norm(word);
-  const target = ev.target;
-  const put = txt => {
-    g.innerHTML = `<b>${esc(word)}</b>${txt}${glossStar(key, word)}`;
-    g.classList.remove("hidden");
-    g.dataset.k = key;
-    placeGloss(g, target);
-    clearTimeout(g._t);
-    fillGlossConj(key, target);
-  };
-  const wait = msg => put(`<span style="color:var(--stone-dim)">${msg}</span>`);
-
-  // 1. Already know it — instant, no API call.
-  if(batchDone(key)) return put(esc(translationCache[key]));
-
-  // 2. Backing off after a rate-limit error.
-  if(Date.now() < glossPausedUntil){
-    return wait(`Please wait a moment before clicking another word.<br><span style="font-size:12px">(about ${Math.ceil((glossPausedUntil - Date.now()) / 1000)}s)</span>`);
-  }
-
-  // 3. Look up the whole passage at once (or wait for that lookup if it's already running).
-  if(RD && RD.text && RD.text.indexOf(word) > -1){
-    put(`<span class="spin"></span> <span style="color:var(--stone-dim);font-size:12px">translating the passage\u2026</span>`);
-    try{
-      const all = prefetchPassage();
-      const own = glossBatch && glossBatch.byWord[key];
-      if(own) await own;                                       // just this word's part of the passage
-      if(batchDone(key)) return put(esc(translationCache[key]));
-      await all;
-      if(batchDone(key)) return put(esc(translationCache[key]));
-    }catch(e){
-      const m = String((e && e.message) || "");
-      if(/QUOTA|RATE|429|BUSY|50[0-3]|Too fast|Daily limit|overload|TIMEOUT/i.test(m)){
-        glossPausedUntil = Date.now() + GLOSS_PAUSE;
-        const fb = glossLookupCached(key);
-        return fb ? put(esc(fb)) : wait("Please wait a moment before clicking another word.");
-      }
-      // anything else: fall through to looking up just this word
-    }
-  }
-
-  // 4. Fallback — this single word, if the passage lookup missed it.
-  const fb = glossLookupCached(key);
-  if(fb && glossBatch && glossBatch.text === (RD && RD.text)) return put(esc(fb));
-  if(!glossInFlight[key]){
-    // cooldown between single-word calls
-    const since = Date.now() - glossLastCall;
-    if(since < GLOSS_COOLDOWN) return wait("Please wait a moment before clicking another word.");
-    glossLastCall = Date.now();
-    glossInFlight[key] = ask(STYLE_RULES + "You are a Croatian dictionary. Be terse.",
-      [{role:"user", content:`The word "${word}" appears in this Croatian text: "${String(RD && RD.text && RD.text.indexOf(word) > -1 ? RD.text : (GLOSS_CTX || (RD && RD.text) || "")).slice(0, 400)}".
-Reply with ONLY this, one line, no JSON, no extra words:
-<dictionary form> — <English meaning> (<short grammatical note in English, for a noun start with its gender, e.g. feminine, genitive singular; for a verb e.g. 1st person present>)`}], 200)
-      .then(txt => { const t = String(txt || "").trim(); if(!t) throw new Error("empty"); translationCache[key] = t; return t; })
-      .finally(() => { delete glossInFlight[key]; });
-  }
-  put(`<span class="spin"></span>`);
-
-  try{
-    const txt = await glossInFlight[key] || translationCache[key];
-    put(esc(txt || translationCache[key]));
-  }catch(e){
-    const m = String((e && e.message) || "");
-    if(/QUOTA|RATE|429|BUSY|50[0-3]|Too fast|Daily limit|overload|TIMEOUT/i.test(m)){
-      glossPausedUntil = Date.now() + GLOSS_PAUSE;
-      wait("Please wait a moment before clicking another word.");
-    }else{
-      wait("Couldn't look that word up right now. Try again in a moment.");
-    }
-  }
+/* Tapping a word: Google gives the meaning at once, the AI adds the basic form, gender and
+   form right after, and verbs get their conjugation. ctx = the sentence it's in (none = the reading). */
+let GTAP = 0;
+// Enter checks your answer; without this it would also press the Next button that appears, and skip past the result
+document.addEventListener("keydown", e => { if(e.key === "Enter" && e.target.matches && e.target.matches("input.answer")) e.preventDefault(); }, true);
+const SENT_BUSY = {};
+async function glossGoogle(word){
+  const k = "hr>" + word.toLowerCase(), had = trSaved(k); if(had) return had.text;
+  const ctrl = new AbortController(), t = setTimeout(() => ctrl.abort(), 5000);
+  try{ const r = await trDirect(word, "hr", "en", ctrl.signal); trSaved(k, { text: r.text, alts: r.alts || [], via: "google" }); return r.text; }
+  finally{ clearTimeout(t); }
 }
+// every word of one sentence in a single request, so the next word you tap is already there
+function glossSent(word, ctx){
+  const k = norm(ctx);
+  if(!SENT_BUSY[k]){
+    const all = [...new Set([word, ...(ctx.match(/[A-Za-zČčĆćŠšŽžĐđ]+/g) || [])])].filter(w => !batchDone(norm(w))).slice(0, GLOSS_CHUNK);
+    SENT_BUSY[k] = glossChunk(all, ctx).then(() => prefetchVerbs(ctx)).finally(() => { delete SENT_BUSY[k]; });
+  }
+  return SENT_BUSY[k];
+}
+async function gloss(ev, word, ctx){
+  const g = $("#gloss"), key = norm(word), target = ev.target && ev.target.closest ? (ev.target.closest("w,.sp-w") || ev.target) : ev.target, tap = ++GTAP;
+  const inText = ctx == null && RD && RD.text && RD.text.indexOf(word) > -1;
+  if(!inText && ctx == null) ctx = GLOSS_CTX || word;
+  GLOSS_TAPPED = inText ? "" : ctx;
+  let google = "", failed = false, first = true;
+  const paint = () => {
+    if(tap !== GTAP || (!first && g.classList.contains("hidden"))) return;       // another word was tapped, or you closed it
+    const done = batchDone(key), p = done && parseGloss(translationCache[key]);
+    const line = p ? `${esc(p.base)} — ${esc(p.en)}${p.note ? ` <span style="color:var(--stone-dim)">(${esc(p.note)})</span>` : ""}`
+      : `${google ? esc(google) : ""}${failed ? `<div style="margin-top:4px"><button class="linkbtn" id="gl-again" style="font-size:12.5px">↻ ${google ? "Show the form and gender" : "Try again"}</button></div>`
+        : `<div style="color:var(--stone-dim);font-size:12px;margin-top:3px"><span class="spin"></span> ${google ? "form and gender…" : "looking it up…"}</div>`}`;
+    g.innerHTML = `<b>${esc(word)} ${spk(word).replace(' data-say=', ' data-x="1" data-say=')}</b>${line}${glossStar(key, word)}${!inText && ctx && /\s/.test(ctx) ? `<div style="margin-top:5px"><button class="linkbtn" id="gl-sent" style="font-size:12.5px">🌐 Whole sentence</button></div>` : ""}`;
+    const ag = $("#gl-again"), se = $("#gl-sent");
+    if(ag) ag.onclick = () => gloss({ target }, word, inText ? undefined : ctx);
+    if(se) se.onclick = () => { hideGloss(); trSentence(ctx); };
+    g.classList.remove("hidden"); g.dataset.k = key; first = false;
+    placeGloss(g, target); clearTimeout(g._t);
+    if(done) fillGlossConj(key, target);
+  };
+  paint();
+  if(batchDone(key)) return;
+  glossGoogle(word).then(t => { google = t; if(!batchDone(key)) paint(); }).catch(() => {});
+  try{
+    if(inText){
+      const all = prefetchPassage(), own = glossBatch && glossBatch.byWord[key];
+      all.catch(() => {});
+      if(own) await own;
+      if(!batchDone(key)) await glossSent(word, glossSentence(word) || word);     // its part of the text didn't come: just this sentence
+    }else await glossSent(word, ctx);
+    if(!batchDone(key)) await glossSent(word, word);                              // the AI skipped it: ask for this one word
+  }catch(e){}
+  failed = !batchDone(key);
+  paint();
+}
+function trSentence(t){
+  trOpen(); trMode("t"); TR.from = "hr"; TR.to = "en"; trLabels(); $("#trIn").value = t; trGo();
+}
+/* Makes Croatian sentences tappable all over the app: anything with a 🔊 beside it that says the
+   same words, plus answers, corrections and chat. Unanswered quiz questions are left alone. */
+const TAP_SKIP = "button,a,input,textarea,select,summary,w,.read,.q,.opts,.nav,#gloss,#tts-loading,.dword,.build";
+function tapWrap(root, say){
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), nodes = [], full = say && " " + norm(say) + " ";
+  while(walk.nextNode()){
+    const n = walk.currentNode, t = n.nodeValue;
+    if(!/[A-Za-zČčĆćŠšŽžĐđ]{2,}/.test(t) || !n.parentElement || n.parentElement.closest(TAP_SKIP)) continue;
+    const fl = n.parentElement.closest(".flash"); if(fl && !n.parentElement.closest(".cex")) continue;   // the card itself would give itself away
+    if(full && !full.includes(" " + norm(t.replace(/[„“”"()]/g, "")) + " ")) continue;
+    nodes.push(n);
+  }
+  nodes.forEach(n => {
+    const box = document.createDocumentFragment(), ctx = say || (n.parentElement.closest("[data-hrt]") || n.parentElement).textContent.replace(/🔊/g, "").trim();
+    let last = 0; const t = n.nodeValue;
+    t.replace(/[A-Za-zČčĆćŠšŽžĐđ]+/g, (m, at) => {
+      box.append(t.slice(last, at)); const w = document.createElement("w"); w.textContent = m; w.dataset.c = ctx.slice(0, 400); box.append(w); last = at + m.length; return m; });
+    box.append(t.slice(last)); n.replaceWith(box);
+  });
+}
+const TAP_TEXT = [".verdict", ".fix", ".dmean", ".rv"].map(c => `${c} [style*="--display"]`).join(",") + ",.msg .cro,.aq-a b,.rv-hr";
+function tapAll(){
+  $$(".spk[data-say]:not([data-x])").forEach(b => {
+    b.dataset.x = "1"; const say = b.dataset.say, box = b.parentElement;
+    if(!box || !/[A-Za-zČčĆćŠšŽžĐđ]{2,}/.test(say) || (box.closest(".word") && !/\s/.test(say.replace(/\s*\/\s*/g, "/")))) return;   // single words in a list already have their meaning
+    tapWrap(box, say);
+  });
+  $$(TAP_TEXT).forEach(e => { if(e.dataset.hrt || e.querySelector("w")) return; e.dataset.hrt = "1"; if(!looksEnglish(e.textContent)) tapWrap(e, ""); });
+}
+let TAP_Q = 0;
+new MutationObserver(() => { if(!TAP_Q) TAP_Q = requestAnimationFrame(() => { TAP_Q = 0; try{ tapAll(); }catch(e){ console.warn("tap", e); } }); }).observe(document.body, { childList: true, subtree: true });
+document.addEventListener("click", e => {
+  const w = e.target.closest && e.target.closest("w[data-c]"); if(!w) return;
+  e.stopPropagation(); e.preventDefault();                                        // don't also flip the card or open what's behind it
+  gloss({ target: w }, w.textContent, w.dataset.c);
+}, true);
 /* ---- The word popup: "dictionary form — meaning (note)". ---- */
 function parseGloss(line){
   const s = String(line || ""), i = s.indexOf("—");
@@ -9254,7 +9276,7 @@ function placeGloss(g, target){
   }
 }
 function glossSentence(word){
-  const t = (RD && RD.text && RD.text.indexOf(word) > -1) ? RD.text : (GLOSS_CTX || "");
+  const t = GLOSS_TAPPED || ((RD && RD.text && RD.text.indexOf(word) > -1) ? RD.text : (GLOSS_CTX || ""));
   const parts = t.split(/(?<=[.!?…])\s+/);
   return (parts.find(x => x.indexOf(word) > -1) || "").slice(0, 220);
 }
@@ -9384,7 +9406,7 @@ function hideGloss(){ const g = $("#gloss"); if(g) g.classList.add("hidden"); }
 document.addEventListener("click", e => {
   const g = $("#gloss");
   if(!g || g.classList.contains("hidden")) return;
-  if(e.target.closest && (e.target.closest("w") || e.target.closest("#gloss"))) return;   // another word, or the popup itself
+  if(e.target.closest && (e.target.closest("w,.sp-w") || e.target.closest("#gloss"))) return;   // another word, or the popup itself
   hideGloss();
 }, true);
 document.addEventListener("keydown", e => { if(e.key === "Escape") hideGloss(); });
