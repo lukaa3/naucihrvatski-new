@@ -709,7 +709,7 @@ html,body{max-width:100%;overflow-x:hidden}
    Standard Croatian only: ijekavian, Croatian lexicon.
    ============================================================ */
 
-const VERSION = "10.51";
+const VERSION = "10.52";
 
 /* ============================================================
    CONFIG — fill these in after creating your Supabase project.
@@ -5777,6 +5777,9 @@ function noteHTML(kind){
     ? `<div style="margin-top:6px"><span style="font-family:var(--display);font-size:16px">${esc(n.ex)}</span> ${spk(n.ex)}<br><span style="color:var(--stone-dim);font-style:italic;font-size:13px">${esc(n.exEn)}</span></div>` : ""}</div>`;
 }
 
+// Write another sentence for a word you've already done: the day stays finished, only the sentence is new.
+const DC_AGAIN = new Set();
+function dailyAgain(kind){ DC_AGAIN.add(kind); vHome(); const e = $("#dc-" + kind); if(e) e.focus(); }
 function unlockDaily(kind){
   const input = $("#dc-" + kind), msg = $("#dcm-" + kind);
   const s = (input && input.value || "").trim();
@@ -5788,6 +5791,11 @@ function unlockDaily(kind){
     return;
   }
   const r = todayRec();
+  if(r[kind] && DC_AGAIN.has(kind)){
+    DC_AGAIN.delete(kind); DC_RETRIED.delete(kind);
+    r[kind + "S"] = s; delete r[kind + "F"]; input.value = "";
+    save(); vHome(); return;
+  }
   const wasDone = dayDone(todayKey());
   r[kind] = true; r[kind + "S"] = s;
   if(!wasDone && dayDone(todayKey())){
@@ -5886,8 +5894,8 @@ function wordCardHTML(){
     <div class="dword">${esc(w[0])} ${spk(w[0])}</div>
     <div style="color:var(--stone-dim);font-size:15px">${esc(w[1])}</div>
     ${noteHTML("word")}
-    ${r.word
-      ? `<div class="unlocked">\u2713 Learned today</div>${cardToggleHTML("word")}${feedbackHTML(r, "word")}`
+    ${r.word && !DC_AGAIN.has("word")
+      ? `<div class="unlocked">\u2713 Learned today</div>${cardToggleHTML("word")} <button class="btn ghost sm" style="margin-top:10px" onclick="dailyAgain('word')">↻ ${dual("Write another","Još jedna")}</button>${feedbackHTML(r, "word")}`
       : `<p style="font-size:13.5px;color:var(--stone-dim);margin:12px 0 8px">Write a sentence that uses it to unlock it. Any form counts.</p>
          <div style="display:flex;gap:8px;flex-wrap:wrap">
            <input class="answer" id="dc-word" placeholder="Napiši rečenicu…" autocomplete="off" style="flex:1;min-width:180px;font-size:16px">
@@ -5915,8 +5923,8 @@ function verbCardHTML(){
     <div style="color:var(--stone-dim);font-size:15px">${esc(v.en)}</div>
     ${noteHTML("verb")}
     ${table}
-    ${r.verb
-      ? `<div class="unlocked">\u2713 Learned today</div>${cardToggleHTML("verb")}${feedbackHTML(r, "verb")}`
+    ${r.verb && !DC_AGAIN.has("verb")
+      ? `<div class="unlocked">\u2713 Learned today</div>${cardToggleHTML("verb")} <button class="btn ghost sm" style="margin-top:10px" onclick="dailyAgain('verb')">↻ ${dual("Write another","Još jedna")}</button>${feedbackHTML(r, "verb")}`
       : `<p style="font-size:13.5px;color:var(--stone-dim);margin:14px 0 8px">Write a sentence with it to unlock — any tense or person.</p>
          <div style="display:flex;gap:8px;flex-wrap:wrap">
            <input class="answer" id="dc-verb" placeholder="Napiši rečenicu…" autocomplete="off" style="flex:1;min-width:180px;font-size:16px">
@@ -10285,7 +10293,11 @@ function mergeState(a, b){
     // a finished day keeps the word that was actually done
     if(y.word && !x.word){ ["wordHr","wordEn","wordS","wordF"].forEach(f => { if(y[f] !== undefined) m[f] = y[f]; }); }
     if(y.verb && !x.verb){ ["verbI","verbEn","verbS","verbF"].forEach(f => { if(y[f] !== undefined) m[f] = y[f]; }); }
-    ["wordNote","verbNote","wordF","verbF"].forEach(f => { if(!m[f] && (x[f] || y[f])) m[f] = x[f] || y[f]; });
+    ["wordNote","verbNote","wordF","verbF"].forEach(f => {
+      if(m[f] || !(x[f] || y[f])) return;
+      const sent = /F$/.test(f) && f.replace("F", "S"), from = x[f] ? x : y;
+      if(!sent || from[sent] === m[sent]) m[f] = from[f];         // feedback belongs to its own sentence
+    });
     if(y.qqA && !x.qqA){ m.qqQ = y.qqQ; m.qqA = y.qqA; }        // an answered quick question stays answered
     out.daily[k] = m;
   });
