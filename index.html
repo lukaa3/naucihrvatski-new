@@ -716,7 +716,7 @@ html,body{max-width:100%;overflow-x:hidden}
    Standard Croatian only: ijekavian, Croatian lexicon.
    ============================================================ */
 
-const VERSION = "10.55";
+const VERSION = "10.56";
 
 /* ============================================================
    CONFIG — fill these in after creating your Supabase project.
@@ -9522,13 +9522,17 @@ function aqSystem(){
   const strip = h => String(h).replace(/<[^>]+>/g, "");
   return STYLE_RULES + `You are the friendly teacher inside a Croatian course app. Answer the learner's question in simple, everyday ENGLISH.
 HOW TO ANSWER:
+- Answer exactly what the LAST message asks, and nothing else. If it's about one word or one part, talk only about that part. Don't explain the other words in the sentence, and don't repeat things you already said.
+- Go through a whole sentence word by word only when the last message asks for the whole sentence.
+- If they ask why a sentence uses one wording and not another, say first whether theirs is also right, then the difference between the two, with one example of each.
 - Answer first, in one sentence. Then at most 2–4 short lines or examples. Keep it under 120 words. They dislike long answers.
 - Every Croatian example gets its English translation. Put Croatian words in **bold**.
-- When a word changes its ending: show basic form → changed form, say its gender (masculine, feminine or neuter), name the case and say in plain words why.
+- When the word they ask about changes its ending: show basic form → changed form, say its gender (masculine, feminine or neuter), name the case and say in plain words why.
 - List genders in the order masculine, feminine, neuter.
 - nema ("there is no") always takes the genitive. nemam ("I don't have"): genitive for amounts and abstract things (Nemam vremena), but everyday accusative for one countable thing (Nemam auto).
+- trebati: "Trebamo kruh" (trebati + accusative) and "Treba nam kruh" (dative person, the thing is the subject) are both normal everyday Croatian for "we need bread".
 - Teach the everyday spoken form. If you aren't sure about something, say so instead of guessing.
-- If it's about grammar, end with one line: "Taught in Unit N." using the unit list below, and only a unit from that list. If no unit fits, leave that line out.
+- If it's about grammar, end with one line: "Taught in Unit N." with the one unit that teaches what they asked about (more only for a whole sentence), from the list below. If no unit fits, leave that line out.
 - If the question isn't about Croatian, just answer it helpfully and briefly, without a unit.
 The learner is on Unit ${unitNo(firstOpen())}. Units and their steps:
 ${UNITS.map(u => unitNo(u) + ". " + u.title + ": " + u.grammar.map(g => strip(g.h)).join("; ")).join("\n")}`;
@@ -9547,13 +9551,15 @@ function aqPaint(){
 }
 function aqClear(){ AQ.h = []; AQ.n++; AQ.busy = false; aqPaint(); const i = $("#aqIn"); i.value = ""; i.focus(); }
 function aqSend(){ const i = $("#aqIn"), t = i.value.trim(); if(!t || AQ.busy) return; i.value = ""; aqAsk(t); }
-async function aqAsk(show, full){
+async function aqAsk(show, full, old){
   if(AQ.busy) return;
   const my = ++AQ.n; AQ.busy = true;
   const seen = (($("#main .view") || {}).innerText || "").replace(/\s+/g, " ").slice(0, 900);
-  AQ.h.push({ who:"me", t: show, p: full || show }); const a = { who:"bot", t:"" }; AQ.h.push(a); aqPaint();
-  const msgs = AQ.h.slice(0, -1).filter(m => m.t && !m.err).slice(-7).map(m => ({ role: m.who === "me" ? "user" : "assistant", content: m.p || m.t }));
+  AQ.h.push({ who:"me", t: show, p: full || show, old }); const a = { who:"bot", t:"" }; AQ.h.push(a); aqPaint();
+  const msgs = AQ.h.slice(0, -1).filter(m => m.t && !m.err).slice(-7).map(m => ({ role: m.who === "me" ? "user" : "assistant", content: m.who === "me" ? m.old || m.t : m.t }));
   while(msgs.length && msgs[0].role !== "user") msgs.shift();
+  // the detailed instructions behind a button count once: later questions only see what was asked
+  msgs[msgs.length - 1].content = (msgs.length > 1 ? "New question. Answer only this, not the earlier ones: " : "") + (full || show);
   msgs[msgs.length - 1].content += `\n\n[On their screen right now — use it only if the question is about it: ${seen}]`;
   try{
     const t = await askLong(aqSystem(), msgs, 900, x => { if(my === AQ.n){ a.t = x; aqPaint(); } });
@@ -9565,12 +9571,12 @@ async function aqAsk(show, full){
 function trWhy(){
   const x = TR.last; if(!x) return;
   trMode("a"); AQ.h = [];
-  aqAsk(`Why is it “${x.hr}”?`, `Croatian: "${x.hr}"\nEnglish: "${x.en}"\nBreak the Croatian down for me: go through the words that matter, one short line each. For every word that changed from its dictionary form, show basic form → form here, its gender if it's a noun, and why it changed. Skip words that didn't change unless they're tricky. Then name the unit or units that teach it.`);
+  aqAsk(`Why is it “${x.hr}”?`, `Croatian: "${x.hr}"\nEnglish: "${x.en}"\nBreak the Croatian down for me: go through the words that matter, one short line each. For every word that changed from its dictionary form, show basic form → form here, its gender if it's a noun, and why it changed. Skip words that didn't change unless they're tricky. Then name the unit or units that teach it.`, `Why is it "${x.hr}"? (it means: ${x.en})`);
 }
 // opens the question in the person's own Claude account — the app never uses anyone's Claude
 function aqClaude(i){
   const q = AQ.h[i - 1]; if(!q) return;
-  const t = "I'm learning Croatian. Explain simply and briefly, with examples. " + (q.p || q.t), web = "https://claude.ai/new?q=" + encodeURIComponent(t);
+  const t = "I'm learning Croatian. Explain simply and briefly, with examples. " + (i > 1 && AQ.h[0].old ? `About the sentence "${TR.last ? TR.last.hr : ""}": ` : "") + (q.p || q.t), web = "https://claude.ai/new?q=" + encodeURIComponent(t);
   try{ navigator.clipboard.writeText(t).catch(() => {}); }catch(e){}
   AQ.h.forEach(m => delete m.web); AQ.h[i].web = web; aqPaint();              // a browser link stays there in case there's no app
   location.href = "claude://claude.ai/new?q=" + encodeURIComponent(t);        // the Claude app, signed in as whoever's phone this is
