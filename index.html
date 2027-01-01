@@ -716,7 +716,7 @@ html,body{max-width:100%;overflow-x:hidden}
    Standard Croatian only: ijekavian, Croatian lexicon.
    ============================================================ */
 
-const VERSION = "10.57";
+const VERSION = "10.58";
 
 /* ============================================================
    CONFIG — fill these in after creating your Supabase project.
@@ -1051,7 +1051,7 @@ const UNITS = [
   goal:"Show possession, use the commonest prepositions, and say something isn't there.",
   grammar:[
     {h:"The endings",
-     b:"<table><tr><th></th><th>N</th><th>G — one</th><th>G — more than one</th></tr><tr><td class='cs'>m</td><td class='hr'>grad</td><td class='hr'>grada</td><td class='hr'>gradova</td></tr><tr><td class='cs'>f</td><td class='hr'>kuća</td><td class='hr'>kuće</td><td class='hr'>kuća</td></tr><tr><td class='cs'>n</td><td class='hr'>more</td><td class='hr'>mora</td><td class='hr'>mora</td></tr></table><b>One thing:</b><br>• masculine → <b>add -a</b> (exactly like the alive accusative): grad → grada · brat → brata · Ivan → Ivana · Marko → Marka<br>• feminine <b>-a → -e</b>: kuća → kuće · Ana → Ane · Hrvatska → Hrvatske. Consonant feminines → <b>-i</b>: noć → noći<br>• neuter <b>-o / -e → -a</b>: more → mora · pivo → piva<br>• men ending in -a take <b>-e</b>: tata → tate<br><br><b>More than one</b> (after 5+, puno, malo, nema…):<br>• masculine: one-syllable words <b>-ova</b> (grad → gradova), longer words <b>-a</b> (prijatelj → prijatelja)<br>• feminine: <b>-a</b> — it looks just like the basic singular: kuća → kuća, žena → žena<br>• neuter: <b>-a</b>: more → mora, selo → sela<br>• Common odd ones: <b>ljudi</b> (people), <b>sati</b> (hours), <b>djece</b> (children)<br><br>The vanishing a from the accusative happens here too: pas → <b>psa</b> · otac → <b>oca</b>."},
+     b:"<table><tr><th></th><th>N</th><th>G — one</th><th>G — more than one</th></tr><tr><td class='cs'>m</td><td class='hr'>grad</td><td class='hr'>grada</td><td class='hr'>gradova</td></tr><tr><td class='cs'>f</td><td class='hr'>kuća</td><td class='hr'>kuće</td><td class='hr'>kuća</td></tr><tr><td class='cs'>n</td><td class='hr'>more</td><td class='hr'>mora</td><td class='hr'>mora</td></tr></table><b>One thing:</b><br>• masculine → <b>add -a</b> (exactly like the alive accusative): grad → grada · brat → brata · Ivan → Ivana · Marko → Marka<br>• feminine <b>-a → -e</b>: kuća → kuće · Ana → Ane · Hrvatska → Hrvatske. Consonant feminines → <b>-i</b>: noć → noći<br>• neuter <b>-o / -e → -a</b>: more → mora · pivo → piva<br>• men ending in -a take <b>-e</b>: tata → tate<br><br><b>More than one</b> is the next step.<br><br>The vanishing a from the accusative happens here too: pas → <b>psa</b> · otac → <b>oca</b>."},
     {h:"Four jobs",
      b:"<b>1 · Possession</b> — English <em>of</em> or <em>'s</em>:<br>knjiga <b>profesora</b> (the professor's book) · centar <b>grada</b> (the city centre) · kraj <b>filma</b> (the end of the film)<br><br><b>2 · After these prepositions:</b> <b>iz</b> from/out of, <b>od</b> from, <b>do</b> to/until, <b>bez</b> without, <b>kod</b> at someone's, <b>blizu</b> near, <b>poslije/nakon</b> after, <b>prije</b> before, <b>oko</b> around, <b>preko</b> across, <b>zbog</b> because of, <b>umjesto</b> instead of<br><br><b>3 · After quantities</b> — 5+, and <em>puno, malo, čaša, boca, kilogram</em>:<br>puno <b>ljudi</b> (a lot of people) · čaša <b>vode</b> (a glass of water) · kilogram <b>jabuka</b> (a kilo of apples)<br><br><b>4 · After nema</b>:<br><b>Nema</b> kruha. — There's no bread. · <b>Nema</b> problema."},
     {h:"Numbers use the genitive — the rule from Unit {u7}",
@@ -1084,7 +1084,7 @@ const UNITS = [
     {h:"Motion versus position",
      b:"The <em>same</em> preposition takes a <b>different case</b> depending on movement.<br><br><b>Going → accusative:</b> Idem <b>u Zagreb</b>.<br><b>Being → locative:</b> Ja sam <b>u Zagrebu</b>.<br><br>Idem <b>u školu</b> / Ja sam <b>u školi</b><br>Idem <b>na plažu</b> / Ja sam <b>na plaži</b><br><br>Ask: am I arriving, or already there?"},
     {h:"The endings",
-     b:"The locative always comes after a little word: <b>u</b> (in), <b>na</b> (on / at) or <b>o</b> (about), plus two rarer ones at the end of this step.<br><b>masculine and neuter → -u</b> · <b>feminine → -i</b><br>grad → u grad<b>u</b> · Zagreb → u Zagreb<b>u</b> · more → na mor<b>u</b> · kino → u kin<b>u</b> · škola → u škol<b>i</b> · Ana → o An<b>i</b><br>Consonant feminines → -i too: noć → u noći.<br><br><b>Watch out — k, g, h before -i:</b> they turn into <b>c, z, s</b>. That's why you see:<br>banka → u ban<b>ci</b> · Amerika → u Ameri<b>ci</b> · knjiga → u knji<b>zi</b> · ruka → u ru<b>ci</b><br>Family words and names keep their letter: o baki, o Luki.<br><br><b>Countries ending in -ska / -čka / -ška</b> are really describing words, so they take <b>-oj</b>:<br>Hrvatska → u Hrvatsk<b>oj</b> · Njemačka → u Njemačk<b>oj</b> · Engleska → u Englesk<b>oj</b><br>Other places are normal: u Americi · u Italiji · u Splitu · u New Yorku<br><br><b>More than one:</b> masculine / neuter <b>-ima</b>, feminine <b>-ama</b>: u gradovima · na plažama<br><b>Describing words:</b> masculine / neuter <b>-om</b>, feminine <b>-oj</b>: u velik<b>om</b> gradu · u velik<b>oj</b> kući<br><br>The locative <b>only ever appears after a preposition</b> — never alone. Used with <b>u</b> in, <b>na</b> on/at, <b>o</b> about, <b>po</b> around, <b>pri</b> at / by / during (only in set phrases: <em>pri kraju</em> near the end, <em>pri ruci</em> at hand).<br><br><b>Careful:</b> the everyday word for <em>near</em> is <b>blizu</b>, and that one takes the <b>genitive</b>, not the locative: <em>Živim blizu škole.</em> So <em>pri</em> and <em>blizu</em> can both come out as \"near\" in English, but they're different words with different cases."},
+     b:"The locative always comes after a little word: <b>u</b> (in), <b>na</b> (on / at) or <b>o</b> (about), plus two rarer ones at the end of this step.<br><b>masculine and neuter → -u</b> · <b>feminine → -i</b><br>grad → u grad<b>u</b> · Zagreb → u Zagreb<b>u</b> · more → na mor<b>u</b> · kino → u kin<b>u</b> · škola → u škol<b>i</b> · Ana → o An<b>i</b><br>Consonant feminines → -i too: noć → u noći.<br><br><b>Watch out — k, g, h before -i:</b> they turn into <b>c, z, s</b>. That's why you see:<br>banka → u ban<b>ci</b> · Amerika → u Ameri<b>ci</b> · knjiga → u knji<b>zi</b> · ruka → u ru<b>ci</b><br>Family words and names keep their letter: o baki, o Luki.<br><br><b>Countries ending in -ska / -čka / -ška</b> are really describing words, so they take <b>-oj</b>:<br>Hrvatska → u Hrvatsk<b>oj</b> · Njemačka → u Njemačk<b>oj</b> · Engleska → u Englesk<b>oj</b><br>Other places are normal: u Americi · u Italiji · u Splitu · u New Yorku<br><br><b>More than one</b> is the next step.<br><b>Describing words:</b> masculine / neuter <b>-om</b>, feminine <b>-oj</b>: u velik<b>om</b> gradu · u velik<b>oj</b> kući<br><br>The locative <b>only ever appears after a preposition</b> — never alone. Used with <b>u</b> in, <b>na</b> on/at, <b>o</b> about, <b>po</b> around, <b>pri</b> at / by / during (only in set phrases: <em>pri kraju</em> near the end, <em>pri ruci</em> at hand).<br><br><b>Careful:</b> the everyday word for <em>near</em> is <b>blizu</b>, and that one takes the <b>genitive</b>, not the locative: <em>Živim blizu škole.</em> So <em>pri</em> and <em>blizu</em> can both come out as \"near\" in English, but they're different words with different cases."},
     {h:"u or na — you memorise these",
      b:"<b>u</b> — u školi, u kući, u gradu, u kinu, u dućanu, u banci, u sobi, u Hrvatskoj<br><b>na</b> — na poslu (at work), na plaži (beach), na moru (seaside), na fakultetu (university), na ulici (street), na otoku (island), na kolodvoru (station), na tržnici (market), na koncertu (concert)<br><br>Rough logic: <em>na</em> for open surfaces, islands, events. But learn each place together with its preposition — that's faster than reasoning it out."},
     {h:"Three question words, three cases",
@@ -1112,7 +1112,7 @@ const UNITS = [
   goal:"Give, send, show — and use the verb that Croatian flips around: liking.",
   grammar:[
     {h:"The endings are the locative's",
-     b:"<b>masculine and neuter → -u</b> · <b>feminine → -i</b> — exactly the locative endings, including k/g/h → c/z/s (knjiga → knjizi). Family words and names keep their letter: baka → baki, Luka → Luki. The difference: the dative works <b>without a preposition</b>.<br><br>Dajem knjigu <b>prijatelju</b>. — I'm giving the book to my friend.<br>Pišem <b>Ani</b> / <b>Marku</b>. — I'm writing to Ana / Marko.<br>Pomažem <b>sestri</b>. — I'm helping my sister.<br>Kupujem poklon <b>tati</b>. — I'm buying Dad a present. (men ending in -a take -i too)<br><br><b>Describing words:</b> masculine / neuter <b>-om</b>, feminine <b>-oj</b>: <em>dobrom prijatelju</em> · <em>dobroj prijateljici</em><br><b>More than one:</b> <b>-ima / -ama</b>, same as the locative: <em>Pišem prijateljima.</em><br><br>Also after <b>prema</b> towards and <b>zahvaljujući</b> thanks to."},
+     b:"<b>masculine and neuter → -u</b> · <b>feminine → -i</b> — exactly the locative endings, including k/g/h → c/z/s (knjiga → knjizi). Family words and names keep their letter: baka → baki, Luka → Luki. The difference: the dative works <b>without a preposition</b>.<br><br>Dajem knjigu <b>prijatelju</b>. — I'm giving the book to my friend.<br>Pišem <b>Ani</b> / <b>Marku</b>. — I'm writing to Ana / Marko.<br>Pomažem <b>sestri</b>. — I'm helping my sister.<br>Kupujem poklon <b>tati</b>. — I'm buying Dad a present. (men ending in -a take -i too)<br><br><b>Describing words:</b> masculine / neuter <b>-om</b>, feminine <b>-oj</b>: <em>dobrom prijatelju</em> · <em>dobroj prijateljici</em><br><b>More than one</b> is the next step.<br><br>Also after <b>prema</b> towards and <b>zahvaljujući</b> thanks to."},
     {h:"Short pronouns — you'll use these constantly",
      b:"<b>mi</b> to me · <b>ti</b> to you · <b>mu</b> to him/it · <b>joj</b> to her · <b>nam</b> to us · <b>vam</b> to you · <b>im</b> to them<br><br>Daj <b>mi</b> to. — Give me that.<br>Reci <b>mu</b>. — Tell him.<br>Pomozi <b>joj</b>. — Help her.<br>Kako <b>ti</b> se sviđa? — How do you like it?<br><br><em>Daj, Reci, Pomozi</em> are the 'do it!' forms of dati, reći, pomoći. Unit {u16} shows how they're made; for now learn these as phrases."},
     {h:"Liking works backwards",
@@ -1143,7 +1143,7 @@ const UNITS = [
   goal:"Say who you're with and how you're travelling — and learn the one distinction that matters.",
   grammar:[
     {h:"The endings",
-     b:"<b>masculine and neuter → -om</b> · <b>feminine → -om</b> too<br>grad → grad<b>om</b> · Marko → Mark<b>om</b> · žena → žen<b>om</b> · Ana → An<b>om</b> · tata → tat<b>om</b> · selo → sel<b>om</b><br><br><b>When it's -em instead:</b><br>• after soft consonants (č ć š ž đ j lj nj) and c: prijatelj → prijatelj<b>em</b> · muž → muž<b>em</b> · otac → oc<b>em</b><br>• neuter words ending in -e: more → mor<b>em</b> · polje → polj<b>em</b><br><br><b>Consonant feminines</b> (obitelj, noć, ljubav) take <b>-i</b>: <em>s obitelji</em>. You'll also see -ju (<em>s ljubavlju</em>) — both are right.<br>The vanishing a again: pas → s <b>psom</b>.<br><br><b>Describing words:</b> masculine / neuter <b>-im</b>, feminine <b>-om</b>: s velik<b>im</b> psom · s velik<b>om</b> torbom<br><b>More than one:</b> <b>-ima / -ama</b>: s prijateljima · sa ženama"},
+     b:"<b>masculine and neuter → -om</b> · <b>feminine → -om</b> too<br>grad → grad<b>om</b> · Marko → Mark<b>om</b> · žena → žen<b>om</b> · Ana → An<b>om</b> · tata → tat<b>om</b> · selo → sel<b>om</b><br><br><b>When it's -em instead:</b><br>• after soft consonants (č ć š ž đ j lj nj) and c: prijatelj → prijatelj<b>em</b> · muž → muž<b>em</b> · otac → oc<b>em</b><br>• neuter words ending in -e: more → mor<b>em</b> · polje → polj<b>em</b><br><br><b>Consonant feminines</b> (obitelj, noć, ljubav) take <b>-i</b>: <em>s obitelji</em>. You'll also see -ju (<em>s ljubavlju</em>) — both are right.<br>The vanishing a again: pas → s <b>psom</b>.<br><br><b>Describing words:</b> masculine / neuter <b>-im</b>, feminine <b>-om</b>: s velik<b>im</b> psom · s velik<b>om</b> torbom<br><b>More than one</b> is the next step."},
     {h:"The whole trick: person needs s, tool doesn't",
      b:"<b>A companion → s / sa + instrumental:</b><br>Idem <b>s prijateljem</b>. — I'm going with a friend.<br>Kava <b>s mlijekom</b>. — Coffee with milk.<br>Živim <b>s obitelji</b>. — I live with my family.<br><br><b>A means → bare instrumental, no preposition:</b><br>Idem <b>autobusom</b>. — I go by bus.<br>Pišem <b>olovkom</b>. — I write with a pen.<br>Putujem <b>vlakom</b>. — I travel by train.<br><br>Say <em>idem s autobusom</em> and you've said you're travelling <em>in the company of</em> a bus."},
     {h:"s or sa?",
@@ -3362,7 +3362,7 @@ EXTRA_STEPS.forEach(x => {
   add(8, 2, SQm("Imam ___ psa (velik)",["velikog","veliku","velik"],0,"Alive masculine → -og."),
             SQt("Say: I have a good (female) friend.",["imam dobru prijateljicu"],"Feminine → -u on both words."));
   add(9, 0, SQt("Genitive of 'Ana':",["ane"],"-a → -e."),
-            SQt("Say: five friends",["pet prijatelja"],"Longer masculine words → -a."));
+            SQt("Genitive of 'selo':",["sela"],"-o → -a."));
   add(10, 1, SQm("in America =",["u Amerikai","u Americi"],1,"k → c before -i."),
              SQm("in Croatia =",["u Hrvatski","u Hrvatskoj"],1,"-ska countries → -oj."),
              SQt("Say: in Germany (Njemačka)",["u njemačkoj"],"-čka → -oj."));
@@ -3416,6 +3416,52 @@ EXTRA_STEPS.forEach(x => {
 })();
 
 /* Unit numbers inside the lesson text are written {uID} and filled in by position. */
+/* ---- "More than one" gets its own step in every case where the ending changes, right after the endings ---- */
+(() => {
+  const tbl = (h, rows) => `<table><tr><th></th><th>normal plural</th><th>${h}</th></tr>${rows.map(r => `<tr><td class='cs'>${r[0]}</td><td class='hr'>${r[1]}</td><td class='hr'>${r[2]}</td></tr>`).join("")}</table>`;
+  const DLI = why => `In the plural, <b>alive or not never matters</b>, and there are only two endings.<br><br>Start from the normal plural (Unit {u4}) and swap its last letter:`
+    + tbl(why, [["m", "gradovi · prijatelji", "gradov<b>ima</b> · prijatelj<b>ima</b>"], ["f", "kuće · sestre", "kuć<b>ama</b> · sestr<b>ama</b>"], ["n", "sela · mora", "sel<b>ima</b> · mor<b>ima</b>"]])
+    + `• <b>masculine: -i → -ima</b><br>• <b>feminine: -e → -ama</b><br>• <b>neuter: -a → -ima</b>`;
+  const ODD = `<br><br><b>The odd ones:</b><br>• Feminine words ending in a consonant have -i in the plural, so they take <b>-ima</b>: stvari → stvar<b>ima</b> · noći → noć<b>ima</b><br>• pas → psi → <b>psima</b> (the a stays gone)<br>• ljudi (people) → <b>ljudima</b>`;
+  const add = (uid, at, g, q, p, f) => { const u = UNITS.find(x => x.id === uid); u.grammar.splice(at, 0, g); STEP_Q[uid].splice(at, 0, q); PHR[uid].splice(at, 0, p); f.forEach(x => FINAL_Q[uid].push(x)); };
+  add(9, 1, { h: "More than one in the genitive",
+    b: `You need this all the time: after <b>5 and up</b>, <b>puno</b> (a lot of), <b>malo</b> (few) and <b>nema</b>. <b>Alive or not never matters</b> here.<br><br>Start from the normal plural (Unit {u4}) and make it <b>end in -a</b>. That's the whole rule:`
+      + tbl("genitive plural", [["m", "gradovi · prijatelji", "gradov<b>a</b> · prijatelj<b>a</b>"], ["f", "kuće · žene", "kuć<b>a</b> · žen<b>a</b>"], ["n", "sela · piva", "sel<b>a</b> · piv<b>a</b>"]])
+      + `• <b>masculine: -i → -a</b><br>• <b>feminine: -e → -a</b><br>• <b>neuter: already ends in -a</b>, so no change<br><br><b>Why this trips people up:</b> the feminine one looks just like the basic word for <em>one</em>. The word in front tells you which it is:<br><b>jedna kuća</b> — one house · <b>pet kuća</b> — five houses<br><br><b>An extra a usually slips in</b> when the word would otherwise end in two consonants + a, because that's hard to say:<table><tr><th>one</th><th>normal plural</th><th>genitive plural</th></tr><tr><td class='hr'>student</td><td class='hr'>studenti</td><td class='hr'>studen<b>a</b>ta</td></tr><tr><td class='hr'>sestra</td><td class='hr'>sestre</td><td class='hr'>sest<b>a</b>ra</td></tr><tr><td class='hr'>pismo (letter)</td><td class='hr'>pisma</td><td class='hr'>pis<b>a</b>ma</td></tr><tr><td class='hr'>pas</td><td class='hr'>psi</td><td class='hr'>p<b>a</b>sa</td></tr></table><b>The odd ones:</b><br>• Feminine words ending in a consonant keep <b>-i</b>: pet <b>stvari</b> · pet <b>noći</b><br>• ljudi (people) → puno <b>ljudi</b> · djeca (children) → puno <b>djece</b> · sat (hour) → pet <b>sati</b>` },
+    [SQm("'five cities' (gradovi) =", ["pet gradovi", "pet gradova", "pet grada"], 1, "gradovi → gradova: make it end in -a."),
+     SQm("'a lot of houses' (kuće) =", ["puno kuće", "puno kuću", "puno kuća"], 2, "kuće → kuća."),
+     SQt("Say: five friends (prijatelji)", ["pet prijatelja"], "prijatelji → prijatelja."),
+     SQm("'five students' =", ["pet studenata", "pet studenta", "pet studenti"], 0, "An extra a slips in: studenata."),
+     SQm("'five things' (stvari) =", ["pet stvara", "pet stvari"], 1, "Feminine words ending in a consonant keep -i.")],
+    [["pet gradova", "five cities"], ["puno kuća", "a lot of houses"], ["pet studenata", "five students"], ["puno ljudi", "a lot of people"]],
+    [SQt("Say: a lot of cities (gradovi)", ["puno gradova"], "gradovi → gradova."), SQm("'five sisters' =", ["pet sestra", "pet sestara", "pet sestre"], 1, "An extra a slips in: sestara.")]);
+  add(10, 2, { h: "More than one in the locative",
+    b: DLI("locative plural") + `<br><br>Ja sam <b>u gradu</b>. — I'm in the city. · Živim <b>u gradovima</b>. — I live in cities.<br>Pričamo <b>o sestrama</b>. — We're talking about the sisters.<br><br><b>k, g, h keep their letter before -ama:</b> u knji<b>z</b>i (one) but u knji<b>g</b>ama (more than one). The change to z only happens before -i.` + ODD + `<br>• djeca (children) acts like a feminine <em>one</em> word: o <b>djeci</b>` },
+    [SQm("'in the cities' (gradovi) =", ["u gradovima", "u gradovi", "u gradu"], 0, "-i → -ima."),
+     SQm("'about the sisters' (sestre) =", ["o sestrima", "o sestrama", "o sestri"], 1, "Feminine: -e → -ama."),
+     SQt("Say: in the villages (sela)", ["u selima"], "Neuter: -a → -ima."),
+     SQm("'in the books' (knjige) =", ["u knjizama", "u knjigama"], 1, "The letter only changes before -i, so it stays g here."),
+     SQm("'about the things' (stvari) =", ["o stvarima", "o stvarama"], 0, "It ends in -i in the plural, so → -ima.")],
+    [["u gradovima", "in the cities"], ["na plažama", "on the beaches"], ["u selima", "in the villages"], ["Pričamo o ljudima.", "We're talking about people."]],
+    [SQt("Say: on the beaches (plaže)", ["na plažama"], "Feminine: -e → -ama.")]);
+  add(11, 1, { h: "More than one in the dative",
+    b: DLI("dative plural") + `<br><br>Pišem <b>prijatelju</b>. — I'm writing to a friend. · Pišem <b>prijateljima</b>. — I'm writing to friends.<br>Pomažem <b>sestrama</b>. — I'm helping my sisters.<br><br>These are <b>exactly the locative plural endings</b> from Unit {u10}, so there's nothing new to memorise.` + ODD + `<br>• djeca (children) acts like a feminine <em>one</em> word: <b>djeci</b>` },
+    [SQm("'I'm writing to friends.' (prijatelji) =", ["Pišem prijateljima.", "Pišem prijatelju.", "Pišem prijatelji."], 0, "-i → -ima."),
+     SQm("'I'm helping my sisters.' (sestre) =", ["Pomažem sestrima.", "Pomažem sestri.", "Pomažem sestrama."], 2, "Feminine: -e → -ama."),
+     SQt("Say: I'm helping people. (ljudi)", ["pomažem ljudima"], "ljudi → ljudima."),
+     SQm("The dative plural endings are the same as…", ["the locative plural", "the accusative plural"], 0, "-ima / -ama in both.")],
+    [["Pišem prijateljima.", "I'm writing to friends."], ["Pomažem sestrama.", "I'm helping my sisters."], ["Pomažem ljudima.", "I help people."]],
+    [SQt("Say: I'm writing to friends. (prijatelji)", ["pišem prijateljima"], "-i → -ima.")]);
+  add(12, 1, { h: "More than one in the instrumental",
+    b: DLI("instrumental plural") + `<br><br>Idem <b>s prijateljem</b>. — I'm going with a friend. · Idem <b>s prijateljima</b>. — I'm going with friends.<br>Živim <b>sa sestrama</b>. — I live with my sisters.<br><br>The <b>-om or -em</b> question disappears: it's only for one thing.<br><br>And the best news: <b>locative, dative and instrumental share the same plural endings</b>. Learn -ima / -ama once and you have all three.` + ODD + `<br>• djeca (children) acts like a feminine <em>one</em> word: s <b>djecom</b>` },
+    [SQm("'with friends' (prijatelji) =", ["s prijateljem", "s prijateljima", "s prijatelji"], 1, "-i → -ima."),
+     SQm("'with my sisters' (sestre) =", ["sa sestrama", "sa sestrima", "sa sestrom"], 0, "Feminine: -e → -ama."),
+     SQt("Say: with the dogs (psi)", ["s psima", "sa psima"], "psi → psima."),
+     SQm("Which cases share -ima / -ama in the plural?", ["locative, dative and instrumental", "accusative, genitive and locative"], 0, "Learn it once, use it three times.")],
+    [["s prijateljima", "with friends"], ["sa sestrama", "with my sisters"], ["s ljudima", "with people"]],
+    [SQt("Say: with the sisters (sestre)", ["sa sestrama", "s sestrama"], "Feminine: -e → -ama.")]);
+})();
+
 UNITS.forEach(u => u.grammar.forEach(g => { g.h = fillUnitRefs(g.h); g.b = fillUnitRefs(g.b); }));
 
 
@@ -6422,7 +6468,8 @@ function vUnit(id){
 /* ---- 🎲 Another example: a new sentence for this rule, made from words you know,
    with the changed word in blue and a note saying why (and the word's gender). ---- */
 const GEX = { busy: false, show: {} };
-function gexList(uid, k){ S.gex = S.gex || {}; return S.gex[uid + ":" + k] || []; }
+// each example remembers its step's title, so it never shows up under a different rule if steps move
+function gexList(uid, k){ S.gex = S.gex || {}; const g = UNITS.find(x => x.id === uid).grammar[k]; return (S.gex[uid + ":" + k] || []).filter(x => x.h ? g && x.h === g.h : uid < 8 || uid > 12); }
 function gexHTML(uid, k){
   const list = gexList(uid, k);
   if(!list.length) return `<p style="color:var(--stone-dim);font-size:14px;margin:4px 0 10px">Want to see this rule again? Tap the button for a fresh sentence made from words you know.</p>`;
@@ -6480,7 +6527,7 @@ Return ONLY JSON: {"hr":"<sentence>","en":"<English>","word":"<that word exactly
       base: String(j.base || "").trim(), gender: /^[mfn]$/.test(j.gender) ? j.gender : "", why: String(j.why || "").trim().slice(0, 220) };
     if(x.word && !gameWords(x.hr).some(t => norm(t) === norm(x.word))) x.word = "";
     const key = uid + ":" + k;
-    S.gex[key] = list.concat([x]).slice(-20);
+    x.h = g.h; S.gex[key] = list.concat([x]).slice(-20);
     GEX.show[key] = S.gex[key].length - 1;
     save();
     if(box) box.innerHTML = gexHTML(uid, k);
